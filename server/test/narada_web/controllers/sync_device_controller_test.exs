@@ -119,4 +119,33 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
     assert %{"data" => %{"active" => true}} =
              register.(context.conn, fresh, %{"push_token" => "tok-3"}) |> json_response(201)
   end
+
+  test "platform accepts any short lowercase token", context do
+    for platform <-
+          ~w(ios android web macos windows linux server my-cli_2) ++ [String.duplicate("a", 32)] do
+      assert %{"data" => %{"platform" => ^platform}} =
+               context.conn
+               |> recycle()
+               |> put_req_header("authorization", "Bearer #{TestToken.sign(context.user_id)}")
+               |> put("/api/v1/devices/current", %{
+                 "installation_id" => Ecto.UUID.generate(),
+                 "platform" => platform
+               })
+               |> json_response(201)
+    end
+  end
+
+  test "platform rejects uppercase, empty, too long and invalid characters", context do
+    for platform <- ["MacOS", "", String.duplicate("a", 33), "mac os", "linux!", "ios\n"] do
+      assert %{"error" => %{"code" => 422, "message" => "invalid", "fields" => ["platform"]}} =
+               context.conn
+               |> recycle()
+               |> put_req_header("authorization", "Bearer #{TestToken.sign(context.user_id)}")
+               |> put("/api/v1/devices/current", %{
+                 "installation_id" => Ecto.UUID.generate(),
+                 "platform" => platform
+               })
+               |> json_response(422)
+    end
+  end
 end

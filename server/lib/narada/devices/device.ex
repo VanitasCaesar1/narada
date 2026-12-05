@@ -4,6 +4,11 @@ defmodule Narada.Devices.Device do
 
   @primary_key {:id, :binary_id, autogenerate: true}
 
+  # `platform` is a short lowercase label describing the client. Suggested
+  # values are ios, android, web, macos, windows and linux, but any token
+  # matching @platform_format is accepted. Nothing in the server branches on it.
+  @platform_format ~r/\A[a-z0-9_-]{1,32}\z/
+
   schema "registered_devices" do
     field :user_id, :binary_id
     field :installation_id, :string
@@ -31,7 +36,7 @@ defmodule Narada.Devices.Device do
       :last_seen_at
     ])
     |> validate_required([:user_id, :installation_id, :platform])
-    |> validate_inclusion(:platform, ~w(ios android web))
+    |> validate_format(:platform, @platform_format)
     |> validate_length(:installation_id, min: 1, max: 255)
     |> validate_number(:last_applied_sync_sequence, greater_than_or_equal_to: 0)
     |> unique_constraint([:user_id, :installation_id])
