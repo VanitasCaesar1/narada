@@ -100,14 +100,14 @@ defmodule NaradaWeb.AttachmentDeletionTest do
           perform_job(DeletionWorker, %{attachment_id: fixture.attachment.id})
         end)
 
-      assert retry_result == {:error, :backend_unavailable}
+      assert retry_result == {:error, :storage_unavailable}
       refute log =~ fixture.attachment.storage_key
       refute inspect(retry_result) =~ fixture.attachment.storage_key
 
       pending = Repo.get!(Attachment, fixture.attachment.id)
       assert pending.deletion_state == "deletion_pending"
       assert pending.deletion_attempts == 1
-      assert pending.deletion_last_error == "backend_unavailable"
+      assert pending.deletion_last_error == "storage_unavailable"
       assert is_nil(pending.deleted_at)
 
       assert Memory.object(fixture.attachment.storage_key)
@@ -170,13 +170,13 @@ defmodule NaradaWeb.AttachmentDeletionTest do
           )
         end)
 
-      assert result == {:error, :backend_unavailable}
+      assert result == {:error, :storage_unavailable}
       refute log =~ fixture.attachment.storage_key
 
       failed = Repo.get!(Attachment, fixture.attachment.id)
       assert failed.deletion_state == "deletion_pending"
       assert failed.deletion_attempts == 10
-      assert failed.deletion_last_error == "backend_unavailable"
+      assert failed.deletion_last_error == "storage_unavailable"
       assert failed.deletion_failed_at
       assert is_nil(failed.deleted_at)
 

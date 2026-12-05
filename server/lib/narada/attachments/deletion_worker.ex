@@ -33,8 +33,8 @@ defmodule Narada.Attachments.DeletionWorker do
 
           {:error, _reason} ->
             final? = job.attempt >= job.max_attempts
-            record_failure(attachment.id, job, "backend_unavailable", final?)
-            {:error, :backend_unavailable}
+            record_failure(attachment.id, job, "storage_unavailable", final?)
+            {:error, :storage_unavailable}
         end
 
       {:error, :not_found} ->
