@@ -45,7 +45,7 @@ defmodule Narada.AuthTest do
     test "a valid token returns claims" do
       token = TestToken.sign("user-1")
       assert {:ok, claims} = Auth.verify_token(token)
-      assert Auth.user_id_from_claims(claims) == "user-1"
+      assert claims["sub"] == "user-1"
     end
 
     test "garbage and non-binary tokens are rejected" do

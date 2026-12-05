@@ -48,8 +48,8 @@ defmodule Narada.ChatTest do
 
     room = room_fixture(%{kind: "group"}, members)
 
-    assert {:error, :too_many_members} =
-             Chat.add_member(room, %{user_id: Ecto.UUID.generate(), role: "member"})
+    assert {:error, :member_limit} =
+             Chat.ensure_member(room, %{user_id: Ecto.UUID.generate(), role: "member"})
   end
 
   test "non-member cannot list", %{room: room} do
@@ -127,7 +127,7 @@ defmodule Narada.ChatTest do
       )
 
     outsider = Ecto.UUID.generate()
-    assert {:ok, _} = Chat.add_member(group, %{user_id: outsider, role: "member"})
+    assert {:ok, _} = Chat.ensure_member(group, %{user_id: outsider, role: "member"})
     assert {:ok, _} = Chat.remove_member(group.id, u1, outsider)
     refute Chat.member?(group.id, outsider)
     assert {:error, :not_permitted} = Chat.remove_member(group.id, u2, u1)
@@ -169,8 +169,8 @@ defmodule Narada.ChatTest do
   end
 
   test "non-group membership cannot be mutated", %{room: room, u1: u1, u2: u2} do
-    assert {:error, :not_group} =
-             Chat.add_member(room, %{user_id: Ecto.UUID.generate(), role: "member"})
+    assert {:error, :direct_members_fixed} =
+             Chat.ensure_member(room, %{user_id: Ecto.UUID.generate(), role: "member"})
 
     assert {:error, :not_group} = Chat.remove_member(room.id, u1, u2)
   end
@@ -302,7 +302,7 @@ defmodule Narada.ChatTest do
 
     {:ok, _} = Chat.send_message(group.id, u1, %{body: "before u3 joined"})
     {:ok, hidden} = Chat.send_message(group.id, u2, %{body: "u1 hides this"})
-    {:ok, _} = Chat.add_member(group, %{user_id: u3, role: "member"})
+    {:ok, _} = Chat.ensure_member(group, %{user_id: u3, role: "member"})
     {:ok, _} = Chat.send_message(group.id, u2, %{body: "after u3 joined"})
     {:ok, _} = Chat.send_message(direct.id, u2, %{body: "direct message"})
     {:ok, _} = Chat.hide_message(hidden.id, u1, group.id)

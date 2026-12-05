@@ -46,11 +46,6 @@ defmodule NaradaWeb.UserSocketTicketTest do
     assert {:ok, socket} = connect(UserSocket, %{}, connect_info: %{auth_token: ticket})
     assert socket.assigns.user_id == context.user_id
     assert socket.assigns.device_id == context.device.id
-
-    assert socket.assigns.claims == %{
-             "user_id" => context.user_id,
-             "device_id" => context.device.id
-           }
   end
 
   test "rejects a ticket bound to another user's device", context do

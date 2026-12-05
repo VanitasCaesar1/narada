@@ -25,7 +25,7 @@ defmodule Narada.MembershipEpochsTest do
     assert Enum.map(history.data, & &1.id) == [visible.id]
     assert history.history_end_sequence == 2
 
-    assert {:ok, member} = Chat.add_member(room, %{user_id: member_id, role: "member"})
+    assert {:ok, member} = Chat.ensure_member(room, %{user_id: member_id, role: "member"})
     assert member.generation == 2
     assert is_nil(member.left_sequence)
 

@@ -15,7 +15,6 @@ defmodule NaradaWeb.AuthPlug do
       conn
       |> assign(:current_user, user)
       |> assign(:current_user_id, user.id)
-      |> assign(:claims, claims)
     else
       {:error, :account_suspended} ->
         conn

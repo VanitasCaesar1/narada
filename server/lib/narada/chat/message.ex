@@ -60,6 +60,4 @@ defmodule Narada.Chat.Message do
     |> check_constraint(:sequence, name: :messages_ledger_fields_complete)
     |> foreign_key_constraint(:reply_to_id, name: :messages_reply_to_same_room_fkey)
   end
-
-  def managed_changeset(message, attrs), do: changeset(message, attrs)
 end

@@ -590,20 +590,6 @@ defmodule Narada.Chat do
     end
   end
 
-  def add_member(%Room{kind: "group"} = room, attrs) do
-    add_membership_epoch(room, attrs, require_group: true)
-    |> tap(fn
-      {:ok, member} ->
-        broadcast(room.id, "member.added", member_payload(member))
-        broadcast_inbox_update(member.user_id, room.id, "member.added")
-
-      _ ->
-        :ok
-    end)
-  end
-
-  def add_member(%Room{}, _attrs), do: {:error, :not_group}
-
   @doc """
   Adds a member to a room, or changes an existing member. `attrs` carries `:user_id` and any of
   `:role`, `:send_blocked`, `:display_name` and `:avatar_url`: a key that is absent keeps the
@@ -1178,7 +1164,7 @@ defmodule Narada.Chat do
          :ok <- check_public_message_attrs(attrs),
          :ok <- validate_reply(room.id, attrs) do
       with {:ok, message, _status} <-
-             do_send(room, sender_id, attrs, managed: false, notify: true),
+             do_send(room, sender_id, attrs, notify: true),
            do: {:ok, message}
     else
       :not_found -> {:error, :not_found}
@@ -1203,7 +1189,6 @@ defmodule Narada.Chat do
 
     with :ok <- check_server_sender(room, type, sender_id) do
       do_send(room, sender_id, attrs,
-        managed: true,
         authorize: false,
         notify: (attrs[:silent] || attrs["silent"]) != true
       )
@@ -1884,6 +1869,7 @@ defmodule Narada.Chat do
 
   ## Internal
 
+  @doc false
   def message_multi(%Multi{} = multi, name, %Room{} = room, sender_id, attrs, opts \\ []) do
     params =
       attrs
@@ -1926,14 +1912,7 @@ defmodule Narada.Chat do
             "request_fingerprint" => ledger.fingerprint
           })
 
-        changeset =
-          if Keyword.get(opts, :managed, false) do
-            Message.managed_changeset(%Message{}, attrs)
-          else
-            Message.changeset(%Message{}, attrs)
-          end
-
-        repo.insert(changeset)
+        repo.insert(Message.changeset(%Message{}, attrs))
       end
     end)
     |> Multi.run({name, :event}, fn repo, changes ->
@@ -2381,9 +2360,6 @@ defmodule Narada.Chat do
           |> Repo.all()
 
         cond do
-          Keyword.get(opts, :require_group, false) and locked_room.kind != "group" ->
-            Repo.rollback(:not_group)
-
           Enum.any?(active_members, &(&1.user_id == user_id)) ->
             Repo.rollback(:already_member)
 
@@ -2478,13 +2454,6 @@ defmodule Narada.Chat do
       reactions: reactions_json(m.reactions || []),
       receipts: receipts_json(m.receipts || [])
     }
-  end
-
-  def publish_message(%Room{} = room, %Message{}) do
-    Ledger.dispatch(room.id)
-    broadcast_inbox_for_room(room.id, "message.new")
-
-    :ok
   end
 
   defp finish_message_mutation({:ok, {message, replay?}}, room_id, inbox_reason) do

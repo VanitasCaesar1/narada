@@ -10,7 +10,7 @@ defmodule NaradaWeb.UserSocket do
   @impl true
   def connect(_params, socket, %{auth_token: ticket}) when is_binary(ticket) and ticket != "" do
     with {:ok, claims} <- SocketTicket.verify(ticket) do
-      connect_device(socket, claims["user_id"], claims["device_id"], claims)
+      connect_device(socket, claims["user_id"], claims["device_id"])
     else
       _ -> :error
     end
@@ -23,14 +23,13 @@ defmodule NaradaWeb.UserSocket do
   @impl true
   def id(socket), do: "device_socket:#{socket.assigns.device_id}"
 
-  defp connect_device(socket, user_id, device_id, claims) do
+  defp connect_device(socket, user_id, device_id) do
     with false <- Narada.Accounts.suspended?(user_id),
          true <- Devices.active?(device_id, user_id) do
       {:ok,
        socket
        |> assign(:user_id, user_id)
-       |> assign(:device_id, device_id)
-       |> assign(:claims, claims)}
+       |> assign(:device_id, device_id)}
     else
       _ -> :error
     end

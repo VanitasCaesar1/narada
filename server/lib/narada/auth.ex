@@ -131,8 +131,6 @@ defmodule Narada.Auth do
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value
 
-  def user_id_from_claims(claims) when is_map(claims), do: claims["sub"]
-
   # hs256
 
   defp verify_hs256(token, config) do
