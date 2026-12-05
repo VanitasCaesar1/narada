@@ -1,5 +1,5 @@
 defmodule Narada.SocketTicket do
-  @moduledoc "Short-lived browser credential for opening an authenticated socket."
+  @moduledoc "Short-lived credential for opening an authenticated socket."
 
   @salt "browser socket ticket"
   @max_age 60

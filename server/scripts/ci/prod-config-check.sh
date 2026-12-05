@@ -2,8 +2,8 @@
 # Checks that the prod runtime config boots with the minimal required env, and
 # that it refuses to boot without PHX_HOST.
 #
-# The required env is listed only here and in the configuration table of the
-# plan (4.9). Update this script in every step that changes the required env.
+# The required env is listed here and in the Configuration table of the root
+# README; keep them in step.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."

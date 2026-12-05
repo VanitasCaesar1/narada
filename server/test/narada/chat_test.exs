@@ -295,7 +295,7 @@ defmodule Narada.ChatTest do
   end
 
   test "inbox rows batch the visible preview and unread count, matching per-room lookups",
-       %{room: pair, u1: u1, u2: u2} do
+       %{room: direct, u1: u1, u2: u2} do
     u3 = Ecto.UUID.generate()
 
     group = group_room_fixture(u1, [u2])
@@ -304,7 +304,7 @@ defmodule Narada.ChatTest do
     {:ok, hidden} = Chat.send_message(group.id, u2, %{body: "u1 hides this"})
     {:ok, _} = Chat.add_member(group, %{user_id: u3, role: "member"})
     {:ok, _} = Chat.send_message(group.id, u2, %{body: "after u3 joined"})
-    {:ok, _} = Chat.send_message(pair.id, u2, %{body: "pair message"})
+    {:ok, _} = Chat.send_message(direct.id, u2, %{body: "direct message"})
     {:ok, _} = Chat.hide_message(hidden.id, u1, group.id)
 
     for user <- [u1, u2, u3] do
@@ -326,7 +326,7 @@ defmodule Narada.ChatTest do
     assert u3_json.unread_count == 1
 
     assert [%{room: %{id: first}} | _] = Chat.list_inbox(u2)
-    assert first == pair.id
+    assert first == direct.id
   end
 
   test "upsert refreshes blank member avatar_url", %{u1: u1, u2: u2} do
@@ -508,7 +508,7 @@ defmodule Narada.ChatTest do
     assert Enum.any?(peer_list.data, &(&1.id == old.id))
   end
 
-  test "social edits expire after 15 minutes", %{u1: u1, u2: u2} do
+  test "edits expire after 15 minutes", %{u1: u1, u2: u2} do
     room = direct_room_fixture(u1, u2)
 
     {:ok, message} = Chat.send_message(room.id, u1, %{body: "original"})

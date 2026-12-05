@@ -44,7 +44,11 @@ defmodule Narada.MessagePreviewTest do
   end
 
   test "a system notice has no author in the inbox preview" do
-    assert Chat.preview_sender_id(%{type: "system", sender_id: "user-1", custom: %{}}) == nil
+    assert Chat.preview_sender_id(%{
+             type: "system",
+             sender_id: Narada.Accounts.system_user_id(),
+             custom: %{}
+           }) == nil
   end
 
   test "an ordinary message keeps its sender" do

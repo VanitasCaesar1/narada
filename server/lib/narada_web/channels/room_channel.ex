@@ -8,8 +8,8 @@ defmodule NaradaWeb.RoomChannel do
   def join("room:" <> room_id, _payload, socket) do
     user_id = socket.assigns.user_id
 
-    # The topic takes the room's UUID. Anything else (an external key like "pair-…") used to
-    # raise in member?/2 and crash the join; answer it instead.
+    # The topic takes the room's UUID. Anything else (an external key like "dm-…") is not a
+    # valid id, so the join is answered with an error instead of crashing in member?/2.
     with {:ok, room_id} <- Ecto.UUID.cast(room_id),
          true <- Chat.member?(room_id, user_id),
          {:ok, metadata} <- Ledger.join_metadata(room_id, user_id) do
@@ -45,8 +45,8 @@ defmodule NaradaWeb.RoomChannel do
     {:noreply, socket}
   end
 
-  # Typing ends when the person sends or goes away; the server used to keep "typing…" alive
-  # until the client said otherwise, so a dropped phone left it stuck on the other side.
+  # Typing ends when the person sends or goes away; the server clears "typing…" on
+  # terminate, so a dropped connection does not leave it stuck on the other side.
   @impl true
   def terminate(_reason, socket) do
     if Map.get(socket.assigns, :typing, false), do: set_typing(socket, false)

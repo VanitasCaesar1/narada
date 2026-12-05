@@ -29,7 +29,7 @@ defmodule Narada.Push do
   @moduledoc """
   Outbound push delivery. The adapter is `config :narada, :push_adapter`.
 
-  The only adapter in this cut is `Narada.Push.Noop`, the default. The
+  The only adapter is `Narada.Push.Noop`, the default. The
   preview is always `none`: the notification carries the title "New message"
   and an empty body.
   """

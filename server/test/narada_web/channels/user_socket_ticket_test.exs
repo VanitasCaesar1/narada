@@ -30,8 +30,8 @@ defmodule NaradaWeb.UserSocketTicketTest do
     assert options[:websocket]
 
     assert Phoenix.Logger.filter_values(%{
-             "token" => "legacy-jwt",
-             "ticket" => "browser-ticket",
+             "token" => "a-jwt",
+             "ticket" => "a-ticket",
              "device_id" => "safe"
            }) == %{
              "token" => "[FILTERED]",
@@ -88,7 +88,7 @@ defmodule NaradaWeb.UserSocketTicketTest do
     assert socket.assigns.device_id == context.device.id
   end
 
-  test "does not fall back to a valid legacy token when ticket is invalid", context do
+  test "refuses a JWT in socket params when the ticket is invalid", context do
     assert :error =
              connect(
                UserSocket,

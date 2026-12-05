@@ -16,9 +16,9 @@
     # NaradaWeb.Plugs.ForceSSL (NARADA_FORCE_SSL, on by default), which reads the
     # forwarded protocol. Sobelow looks only for Phoenix's endpoint `force_ssl` setting.
     "Config.HTTPS",
-    # The socket's origin is checked by the runtime `check_origins` setting, which is derived
-    # from the configured host and NARADA_CORS origins (config/runtime.exs). The static check
-    # cannot see runtime config.
+    # The socket's origin is checked by the endpoint's `check_origin` setting, which is derived
+    # from PHX_HOST, NARADA_ALLOWED_ORIGINS and NARADA_CHECK_ORIGIN in config/runtime.exs. The
+    # static check cannot see runtime config.
     "Config.CSWH"
   ],
   ignore_files: []

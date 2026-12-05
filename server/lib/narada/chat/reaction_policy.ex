@@ -2,7 +2,7 @@ defmodule Narada.Chat.ReactionPolicy do
   @moduledoc """
   What counts as a reaction: one short emoji sequence (flags, skin tones and ZWJ families are
   several code points but one grapheme or two), never free text. The column is varchar(255);
-  anything longer used to raise on insert and crash the request or the channel.
+  anything longer is rejected before insert.
   """
 
   @max_graphemes 2

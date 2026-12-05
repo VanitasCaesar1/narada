@@ -83,8 +83,8 @@ if config_env() == :prod do
     raise "environment variable NARADA_PUBLIC_URL must be an http(s) URL, for example https://chat.example.com"
   end
 
-  # Always allow the public chat host itself (WS Origin often matches PHX_HOST
-  # when clients connect to wss://chat… — browsers, Traefik probes, RN).
+  # Always allow the public host itself: WebSocket clients served from PHX_HOST
+  # send it as their Origin.
   host_origins = ["https://#{host}", "//#{host}"]
 
   config :narada, :force_ssl, System.get_env("NARADA_FORCE_SSL") != "false"

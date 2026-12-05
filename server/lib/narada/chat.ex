@@ -536,7 +536,7 @@ defmodule Narada.Chat do
   def get_room(id), do: Repo.get(Room, id) |> maybe_preload()
   def get_room_by_external_key(key), do: Repo.get_by(Room, external_key: key) |> maybe_preload()
 
-  @doc "Resolve by UUID id or external_key (e.g. pair-*, dm-*)."
+  @doc "Resolve by UUID id or external_key (e.g. dm-*, order-123)."
   def resolve_room(id_or_key) when is_binary(id_or_key) do
     # Repo.get(:binary_id, "dm-…") raises CastError — never try UUID dump for keys.
     case Ecto.UUID.cast(id_or_key) do
@@ -1110,7 +1110,7 @@ defmodule Narada.Chat do
   end
 
   @doc """
-  Archive / unarchive chat for this user only (WA Archive).
+  Archive / unarchive chat for this user only.
   This is a per-member inbox preference. It does not change the room or the other
   members' inboxes. Authorized with the `archive` action, outside the room lock.
   """
@@ -1136,7 +1136,7 @@ defmodule Narada.Chat do
   end
 
   @doc """
-  Hide chat from this user's inbox only (WA Delete chat). Authorized with the
+  Hide chat from this user's inbox only. Authorized with the
   `hide_room` action, outside the room lock.
   """
   def hide_room(room_id, user_id) do
@@ -2111,9 +2111,9 @@ defmodule Narada.Chat do
   @media_types ~w(image file audio)
 
   @doc """
-  Who the inbox preview credits with a message. A system notice is posted under a
-  member's id (the server needs a sender) but nobody wrote it, so it has no author:
-  otherwise the inbox reads "You: Chat started."
+  Who the inbox preview credits with a message. A `system` message is sent by the
+  system user and credited to nobody in the inbox preview; other messages are credited to
+  their sender.
   """
   def preview_sender_id(msg) do
     type = Map.get(msg, :type) || Map.get(msg, "type")

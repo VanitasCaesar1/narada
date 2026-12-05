@@ -49,8 +49,8 @@ All configuration is by environment variable, read in `server/config/runtime.exs
 | `ECTO_IPV6` | no | off | `true` or `1` turns it on |
 | `PHX_SERVER` | no | off | Any value starts the server (releases set it) |
 | `NARADA_FORCE_SSL` | no | `true` | Compose sets `false`; `/health` is excluded |
-| `NARADA_ALLOWED_ORIGINS` | no | empty | Comma-separated origins |
-| `NARADA_CHECK_ORIGIN` | no | `PHX_HOST` | Comma-separated origins |
+| `NARADA_ALLOWED_ORIGINS` | no | empty | Comma-separated origins for CORS. `*` allows any origin for CORS only; it is not a wildcard for sockets |
+| `NARADA_CHECK_ORIGIN` | no | `NARADA_ALLOWED_ORIGINS` plus `https://$PHX_HOST` and `//$PHX_HOST` | Comma-separated WebSocket origins; the `PHX_HOST` origins are always added. `false` turns the check off |
 | `NARADA_CLUSTER_STRATEGY` | no | `none` | `gossip` or `dns`. `dns` is libcluster's DNSPoll and reads `NARADA_CLUSTER_DNS_QUERY` |
 | `NARADA_CLUSTER_DNS_QUERY` | with `dns` | none | The DNS name that DNSPoll queries |
 | `NARADA_AUTH_MODE` | yes | none | `hs256` or `oidc` |

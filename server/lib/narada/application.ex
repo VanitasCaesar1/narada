@@ -30,7 +30,7 @@ defmodule Narada.Application do
     Supervisor.start_link(children, opts)
   end
 
-  # ponytail: empty topologies = single-node noop; set gossip or dns via NARADA_CLUSTER_STRATEGY
+  # Empty topologies mean a single node; NARADA_CLUSTER_STRATEGY selects gossip or dns.
   defp libcluster_child([]), do: []
 
   defp libcluster_child(topologies),

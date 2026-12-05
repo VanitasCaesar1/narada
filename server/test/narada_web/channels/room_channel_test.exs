@@ -115,8 +115,8 @@ defmodule NaradaWeb.RoomChannelTest do
   end
 
   test "joined room binds reply and every message mutation to that room", %{u1: u1, u2: u2} do
-    {:ok, joined_room} = social_room("joined", u1, u2)
-    {:ok, other_room} = social_room("other", u1, u2)
+    {:ok, joined_room} = direct_room("joined", u1, u2)
+    {:ok, other_room} = direct_room("other", u1, u2)
     {:ok, target} = Chat.send_message(other_room.id, u1, %{body: "must stay unchanged"})
 
     {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
@@ -202,11 +202,11 @@ defmodule NaradaWeb.RoomChannelTest do
   } do
     room = group_room_fixture(u1, [u2])
     other = group_room_fixture(u1, [u2])
-    delegate_id = Ecto.UUID.generate()
-    assert {:ok, _} = Chat.ensure_member(room, %{user_id: delegate_id, role: "member"})
-    assert {:ok, _} = Chat.ensure_member(other, %{user_id: delegate_id, role: "member"})
+    member_id = Ecto.UUID.generate()
+    assert {:ok, _} = Chat.ensure_member(room, %{user_id: member_id, role: "member"})
+    assert {:ok, _} = Chat.ensure_member(other, %{user_id: member_id, role: "member"})
 
-    {:ok, base} = connect(UserSocket, %{}, socket_params(delegate_id))
+    {:ok, base} = connect(UserSocket, %{}, socket_params(member_id))
     {:ok, _, socket} = subscribe_and_join(base, "room:#{room.id}", %{})
     {:ok, _, other_socket} = subscribe_and_join(base, "room:#{other.id}", %{})
     flush_presence()
@@ -214,16 +214,16 @@ defmodule NaradaWeb.RoomChannelTest do
     other_monitor = Process.monitor(other_socket.channel_pid)
 
     assert {:ok, :removed} =
-             Chat.remove_member_by_admin(room.id, delegate_id, "removed by admin")
+             Chat.remove_member_by_admin(room.id, member_id, "removed by admin")
 
-    assert_push "member.removed", %{user_id: ^delegate_id, reason: "removed by admin"}, 5_000
+    assert_push "member.removed", %{user_id: ^member_id, reason: "removed by admin"}, 5_000
     assert_receive {:DOWN, ^monitor, :process, _, :normal}, 5_000
     refute_receive {:DOWN, ^other_monitor, :process, _, _}, 200
 
     ref = push(other_socket, "message:send", %{"body" => "still connected"})
     assert_reply ref, :ok, %{body: "still connected"}, 5_000
-    refute Chat.member?(room.id, delegate_id)
-    assert Chat.member?(other.id, delegate_id)
+    refute Chat.member?(room.id, member_id)
+    assert Chat.member?(other.id, member_id)
   end
 
   describe "policy refusals" do
@@ -322,7 +322,7 @@ defmodule NaradaWeb.RoomChannelTest do
     end
   end
 
-  defp social_room(label, u1, u2) do
+  defp direct_room(label, u1, u2) do
     {:ok, direct_room_fixture(u1, u2, %{external_key: "dm-#{label}-#{Ecto.UUID.generate()}"})}
   end
 end
