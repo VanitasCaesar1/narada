@@ -1,5 +1,11 @@
 defmodule Narada.Presence do
-  @moduledoc "Account presence intent and effective device status."
+  @moduledoc """
+  Account presence intent and effective device status.
+
+  Visibility rule: two users can see each other's presence while they share at least one
+  room in which both are active members (not left or removed). A room being frozen, or
+  either member hiding or archiving it, does not affect presence.
+  """
 
   import Ecto.Query
 

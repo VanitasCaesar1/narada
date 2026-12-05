@@ -68,7 +68,7 @@ defmodule NaradaWeb.PresenceChannelTest do
     refute Map.has_key?(reply.users, stranger_id)
   end
 
-  test "query rejects invalid or oversized lists and applies hidden/frozen visibility", context do
+  test "query rejects invalid or oversized lists", context do
     peer_id = context.peer_id
 
     {:ok, _reply, socket} =
@@ -87,30 +87,52 @@ defmodule NaradaWeb.PresenceChannelTest do
 
     duplicate_ref = push(socket, "query", %{"user_ids" => List.duplicate(peer_id, 81)})
     assert_reply duplicate_ref, :ok, %{users: %{^peer_id => %{status: "offline"}}}
+  end
 
-    assert {:ok, _} = Chat.set_archived(context.room.id, context.peer_id, true)
-    archived_ref = push(socket, "query", %{"user_ids" => [context.peer_id]})
-    assert_reply archived_ref, :ok, %{users: %{}}
-    assert {:ok, _} = Chat.set_archived(context.room.id, context.peer_id, false)
+  test "presence is shared through archived, hidden and frozen rooms", context do
+    peer_id = context.peer_id
 
+    {:ok, _reply, socket} =
+      subscribe_and_join(
+        context.viewer_socket,
+        "presence:#{context.viewer_id}",
+        join_payload()
+      )
+
+    assert {:ok, _} = Chat.set_archived(context.room.id, peer_id, true)
     assert {:ok, _} = Chat.set_archived(context.room.id, context.viewer_id, true)
-    viewer_archived_ref = push(socket, "query", %{"user_ids" => [context.peer_id]})
-    assert_reply viewer_archived_ref, :ok, %{users: %{}}
-    assert {:ok, _} = Chat.set_archived(context.room.id, context.viewer_id, false)
+    assert {:ok, _} = Chat.hide_room(context.room.id, peer_id)
+    archived_ref = push(socket, "query", %{"user_ids" => [peer_id]})
+    assert_reply archived_ref, :ok, %{users: %{^peer_id => %{status: "offline"}}}
 
-    assert {:ok, _} = Chat.hide_room(context.room.id, context.peer_id)
-    hidden_ref = push(socket, "query", %{"user_ids" => [context.peer_id]})
-    assert_reply hidden_ref, :ok, %{users: %{}}
+    frozen_peer_id = Ecto.UUID.generate()
 
     frozen_room =
       room_fixture(%{kind: "group", frozen: true}, [
         %{user_id: context.viewer_id},
-        %{user_id: context.peer_id}
+        %{user_id: frozen_peer_id}
       ])
 
     assert frozen_room.frozen
-    frozen_ref = push(socket, "query", %{"user_ids" => [context.peer_id]})
-    assert_reply frozen_ref, :ok, %{users: %{}}
+    frozen_ref = push(socket, "query", %{"user_ids" => [frozen_peer_id]})
+    assert_reply frozen_ref, :ok, %{users: %{^frozen_peer_id => %{status: "offline"}}}
+
+    assert Chat.presence_viewer_ids(frozen_peer_id) |> Enum.member?(context.viewer_id)
+  end
+
+  test "presence stops when the only shared room no longer has both members active", context do
+    admin_id = Ecto.UUID.generate()
+    member_id = Ecto.UUID.generate()
+    group = group_room_fixture(admin_id, [member_id, context.viewer_id])
+
+    assert member_id in Chat.presence_visible_user_ids(context.viewer_id, [member_id])
+    assert context.viewer_id in Chat.presence_viewer_ids(member_id)
+
+    assert {:ok, :removed} = Chat.remove_member_by_admin(group.id, member_id, "test")
+
+    assert [] = Chat.presence_visible_user_ids(context.viewer_id, [member_id])
+    refute context.viewer_id in Chat.presence_viewer_ids(member_id)
+    refute member_id in Chat.presence_viewer_ids(context.viewer_id)
   end
 
   test "intent and activity setters reply explicitly and emit only effective updates", context do

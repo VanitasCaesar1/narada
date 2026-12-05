@@ -1826,6 +1826,13 @@ defmodule Narada.Chat do
     end
   end
 
+  @doc """
+  Returns the ids in `user_ids` whose presence `viewer_id` may see.
+
+  Presence is visible between two users while they share at least one room in
+  which both are active members (neither has left nor been removed). A room's
+  frozen state and whether either member hid or archived it do not matter.
+  """
   def presence_visible_user_ids(_viewer_id, []), do: []
 
   def presence_visible_user_ids(viewer_id, user_ids) do
@@ -1834,29 +1841,24 @@ defmodule Narada.Chat do
       on:
         viewer.room_id == subject.room_id and is_nil(viewer.left_sequence) and
           is_nil(subject.left_sequence),
-      join: room in Room,
-      on: room.id == viewer.room_id,
-      where:
-        viewer.user_id == ^viewer_id and subject.user_id in ^user_ids and room.frozen == false and
-          is_nil(viewer.hidden_at) and is_nil(viewer.archived_at) and is_nil(subject.hidden_at) and
-          is_nil(subject.archived_at),
+      where: viewer.user_id == ^viewer_id and subject.user_id in ^user_ids,
       distinct: true,
       select: subject.user_id
     )
     |> Repo.all()
   end
 
+  @doc """
+  Returns the ids of users who may see `subject_id`'s presence, using the same
+  shared-active-membership rule as `presence_visible_user_ids/2`.
+  """
   def presence_viewer_ids(subject_id) do
     from(viewer in RoomMember,
       join: subject in RoomMember,
       on:
         viewer.room_id == subject.room_id and is_nil(viewer.left_sequence) and
           is_nil(subject.left_sequence),
-      join: room in Room,
-      on: room.id == viewer.room_id,
-      where:
-        subject.user_id == ^subject_id and room.frozen == false and is_nil(viewer.hidden_at) and
-          is_nil(viewer.archived_at) and is_nil(subject.hidden_at) and is_nil(subject.archived_at),
+      where: subject.user_id == ^subject_id,
       distinct: true,
       select: viewer.user_id
     )
