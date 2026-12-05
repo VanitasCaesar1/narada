@@ -12,9 +12,6 @@ defmodule Narada.Chat.Room do
     field :external_key, :string
     field :name, :string
     field :frozen, :boolean, default: false
-    field :last_message_at, :utc_datetime_usec
-    field :last_message_preview, :string
-    field :last_message_sender_id, :binary_id
     field :high_water_sequence, :integer, default: 0
     field :event_floor_sequence, :integer, default: 1
 
@@ -34,9 +31,6 @@ defmodule Narada.Chat.Room do
       :name,
       :frozen,
       :send_until,
-      :last_message_at,
-      :last_message_preview,
-      :last_message_sender_id,
       :high_water_sequence,
       :event_floor_sequence
     ])

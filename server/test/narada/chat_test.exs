@@ -23,11 +23,16 @@ defmodule Narada.ChatTest do
     assert message.body == body
   end
 
-  test "120 ZWJ family emoji send and the preview is stored", %{room: room, u1: u1} do
+  test "120 ZWJ family emoji send and the inbox preview keeps them whole", %{
+    room: room,
+    u1: u1,
+    u2: u2
+  } do
     family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"
     body = String.duplicate(family, 120)
     assert {:ok, _message} = Chat.send_message(room.id, u1, %{body: body})
-    assert Repo.get!(Narada.Chat.Room, room.id).last_message_preview == body
+    row = Enum.find(Chat.list_inbox(u2), &(&1.room.id == room.id))
+    assert Chat.inbox_json(row).last_message_preview == body
   end
 
   test "a message without a sender is rejected by the database", %{room: room, u1: u1} do

@@ -9,9 +9,6 @@ defmodule Narada.Repo.Migrations.CreateRoomsAndMembers do
       add :name, :text
       add :frozen, :boolean, null: false, default: false
       add :send_until, :utc_datetime_usec
-      add :last_message_at, :utc_datetime_usec
-      add :last_message_preview, :text
-      add :last_message_sender_id, :binary_id
       add :high_water_sequence, :bigint, null: false, default: 0
       add :event_floor_sequence, :bigint, null: false, default: 1
 
@@ -19,7 +16,6 @@ defmodule Narada.Repo.Migrations.CreateRoomsAndMembers do
     end
 
     create unique_index(:rooms, [:external_key])
-    create index(:rooms, [:last_message_at])
 
     create constraint(:rooms, :rooms_kind_valid, check: "kind IN ('direct','group')")
 

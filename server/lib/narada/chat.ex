@@ -1355,7 +1355,6 @@ defmodule Narada.Chat do
                 )
 
               redact_earlier_events!(updated, ledger.sequence)
-              refresh_room_preview!(room.id)
               append_room_sync!(room.id, "room.head")
               record_operation!(operation_id, "message.edit", user_id, updated, ledger, event)
               enqueue_dispatch!(room.id)
@@ -1433,7 +1432,6 @@ defmodule Narada.Chat do
 
               event = insert_event!(ledger, "message.deleted", user_id, updated, payload)
               redact_earlier_events!(updated, ledger.sequence)
-              refresh_room_preview!(room.id)
               refresh_unread_counts!(room.id)
               append_room_sync!(room.id, "room.head")
               record_operation!(operation_id, "message.delete", user_id, updated, ledger, event)
@@ -1957,22 +1955,6 @@ defmodule Narada.Chat do
               "revision" => message.revision
             }
           })
-      end
-    end)
-    |> Multi.run({name, :room_preview}, fn repo, changes ->
-      if replayed?(changes, name) do
-        {:ok, :replayed}
-      else
-        message = Map.fetch!(changes, name)
-        locked_room = Map.fetch!(changes, {name, :ledger}).room
-
-        locked_room
-        |> Room.changeset(%{
-          last_message_at: message.inserted_at,
-          last_message_preview: message_preview(message),
-          last_message_sender_id: preview_sender_id(message)
-        })
-        |> repo.update()
       end
     end)
     |> add_message_delivery_steps(name, room, sender_id, params, opts)
@@ -2717,37 +2699,6 @@ defmodule Narada.Chat do
     |> String.replace("!", "!!")
     |> String.replace("%", "!%")
     |> String.replace("_", "!_")
-  end
-
-  defp refresh_room_preview(room_id) do
-    latest =
-      from(message in Message,
-        where: message.room_id == ^room_id and is_nil(message.deleted_at),
-        order_by: [desc: message.sequence],
-        limit: 1
-      )
-      |> Repo.one()
-
-    case Repo.get(Room, room_id) do
-      %Room{} = room ->
-        attrs = %{
-          last_message_at: latest && latest.inserted_at,
-          last_message_preview: latest && message_preview(latest),
-          last_message_sender_id: latest && preview_sender_id(latest)
-        }
-
-        room |> Room.changeset(attrs) |> Repo.update()
-
-      nil ->
-        {:error, :not_found}
-    end
-  end
-
-  defp refresh_room_preview!(room_id) do
-    case refresh_room_preview(room_id) do
-      {:ok, room} -> room
-      {:error, reason} -> Repo.rollback(reason)
-    end
   end
 
   defp refresh_unread_counts!(room_id) do

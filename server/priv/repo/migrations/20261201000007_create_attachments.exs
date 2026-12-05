@@ -31,11 +31,11 @@ defmodule Narada.Repo.Migrations.CreateAttachments do
            )
 
     create constraint(:upload_sessions, :upload_sessions_checksum,
-             check: "checksum_sha256 IS NULL OR checksum_sha256 ~ '^[0-9a-f]{64}$'"
+             check: "checksum_sha256 ~ '^[0-9a-f]{64}$'"
            )
 
     create constraint(:upload_sessions, :upload_sessions_checksum_md5,
-             check: "checksum_md5 IS NULL OR checksum_md5 ~ '^[0-9a-f]{32}$'"
+             check: "checksum_md5 ~ '^[0-9a-f]{32}$'"
            )
 
     create table(:attachments, primary_key: false) do
