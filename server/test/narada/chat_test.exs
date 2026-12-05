@@ -250,10 +250,24 @@ defmodule Narada.ChatTest do
     assert {:error, :frozen} = Chat.send_message(room.id, u1, %{body: "new"})
   end
 
-  test "hide_message is refused once the room is frozen", %{room: room, u1: u1, u2: u2} do
+  test "a member can hide a message in a frozen room", %{room: room, u1: u1, u2: u2} do
     {:ok, msg} = Chat.send_message(room.id, u1, %{body: "to hide"})
     freeze_room!(room)
-    assert {:error, :frozen} = Chat.hide_message(msg.id, u2, room.id)
+    assert {:ok, _} = Chat.hide_message(msg.id, u2, room.id)
+  end
+
+  test "a send-blocked member can hide a message", %{room: room, u1: u1, u2: u2} do
+    {:ok, msg} = Chat.send_message(room.id, u2, %{body: "to hide"})
+    room.id |> Chat.get_member(u1) |> blocked!()
+    assert {:error, :send_blocked} = Chat.send_message(room.id, u1, %{body: "blocked"})
+    assert {:ok, _} = Chat.hide_message(msg.id, u1, room.id)
+  end
+
+  test "a non-member cannot hide a message in a frozen room", %{room: room, u1: u1} do
+    {:ok, msg} = Chat.send_message(room.id, u1, %{body: "to hide"})
+    outsider = Ecto.UUID.generate()
+    freeze_room!(room)
+    assert {:error, :forbidden} = Chat.hide_message(msg.id, outsider, room.id)
   end
 
   test "a non-silent system message from the system user raises unread_count", %{
@@ -547,7 +561,7 @@ defmodule Narada.ChatTest do
 
     assert {:error, :frozen} = Chat.edit_message(frozen_message.id, u1, dm.id, "blocked")
     assert {:error, :frozen} = Chat.delete_message(frozen_message.id, u1, dm.id)
-    assert {:error, :frozen} = Chat.hide_message(frozen_message.id, u1, dm.id)
+    assert {:ok, _} = Chat.hide_message(frozen_message.id, u1, dm.id)
     assert {:error, :frozen} = Chat.toggle_reaction(frozen_message.id, u1, "👍", dm.id)
   end
 

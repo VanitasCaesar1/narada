@@ -4,8 +4,8 @@ defmodule Narada.PolicyTest do
   alias Narada.Policy
 
   @actions ~w(send react edit_own delete_own hide_message hide_room mute archive leave remove_member)
-  @write ~w(send react edit_own delete_own hide_message)
-  @non_write ~w(hide_room mute archive leave remove_member)
+  @write ~w(send react edit_own delete_own)
+  @non_write ~w(hide_message hide_room mute archive leave remove_member)
 
   setup do
     original = Application.get_env(:narada, Narada.Policy)
@@ -120,16 +120,8 @@ defmodule Narada.PolicyTest do
       end
     end
 
-    test "hide_message is blocked by frozen, expired and send_blocked; hide_room, mute, archive are not" do
-      assert {:error, :frozen} = Policy.authorize(room(%{frozen: true}), member(), "hide_message")
-
-      assert {:error, :expired} =
-               Policy.authorize(room(%{send_until: past()}), member(), "hide_message")
-
-      assert {:error, :send_blocked} =
-               Policy.authorize(room(), member(%{send_blocked: true}), "hide_message")
-
-      for action <- ~w(hide_room mute archive) do
+    test "hide_message, hide_room, mute and archive are not blocked by the locks" do
+      for action <- ~w(hide_message hide_room mute archive) do
         assert :ok = Policy.authorize(room(%{frozen: true}), member(), action)
         assert :ok = Policy.authorize(room(%{send_until: past()}), member(), action)
         assert :ok = Policy.authorize(room(), member(%{send_blocked: true}), action)

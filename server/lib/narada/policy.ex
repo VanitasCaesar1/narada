@@ -10,11 +10,18 @@ defmodule Narada.Policy do
       config :narada, Narada.Policy, overrides: %{"group" => %{"member" => %{"edit_own" => 300}}}
 
   and the overrides are deep-merged over the defaults whenever they are read.
+
+  A frozen room, a past `send_until` and a `send_blocked` member lock the write
+  actions (`send`, `react`, `edit_own`, `delete_own`). Per-viewer actions such as
+  `hide_message`, `hide_room`, `mute` and `archive` stay available; a deployment that
+  wants one disabled sets its permission to `false` in the overrides.
   """
 
   @actions ~w(send react edit_own delete_own hide_message hide_room mute archive leave remove_member)
   @window_actions ~w(edit_own delete_own)
-  @write_actions ~w(send react edit_own delete_own hide_message)
+  # Actions that change what other members see. Hiding a message, like hiding a room,
+  # muting or archiving, only changes the caller's own view, so the locks never apply to it.
+  @write_actions ~w(send react edit_own delete_own)
   @kinds ~w(direct group)
   @roles ~w(admin member)
 

@@ -292,7 +292,9 @@ defmodule NaradaWeb.RoomChannelTest do
           else: Application.delete_env(:narada, Narada.Policy)
       end)
 
-      for {s, event, payload} <- all_writes(socket, message),
+      for {s, event, payload} <-
+            all_writes(socket, message) ++
+              [{socket, "message:hide", %{"message_id" => message.id}}],
           do: assert_reason(s, event, payload, "not_permitted")
     end
   end
@@ -307,7 +309,6 @@ defmodule NaradaWeb.RoomChannelTest do
       {"message:send", %{"body" => "x"}},
       {"message:edit", %{"message_id" => message.id, "body" => "y"}},
       {"message:delete", %{"message_id" => message.id}},
-      {"message:hide", %{"message_id" => message.id}},
       {"reaction:toggle", %{"message_id" => message.id, "emoji" => "👍"}}
     ]
     |> Enum.map(fn {event, payload} -> {socket, event, payload} end)
