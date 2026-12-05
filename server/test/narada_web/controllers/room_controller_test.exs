@@ -1,0 +1,190 @@
+defmodule NaradaWeb.RoomControllerTest do
+  use NaradaWeb.ConnCase, async: true
+
+  alias Narada.Chat
+  alias Narada.TestToken
+
+  setup %{conn: conn} do
+    user_id = Ecto.UUID.generate()
+    peer_id = Ecto.UUID.generate()
+
+    room =
+      room_fixture(%{kind: "direct"}, [
+        %{user_id: user_id, role: "member"},
+        %{user_id: peer_id, role: "member"}
+      ])
+
+    conn = put_req_header(conn, "authorization", "Bearer #{TestToken.sign(user_id)}")
+    %{conn: conn, room: room, user_id: user_id, peer_id: peer_id}
+  end
+
+  test "v1 send orders and idempotently returns the same complete message on retry",
+       context do
+    %{conn: conn, room: room, peer_id: peer_id} = context
+    client_message_id = Ecto.UUID.generate()
+    body = %{"body" => "rest retry", "client_message_id" => client_message_id}
+
+    first = conn |> post("/api/v1/rooms/#{room.id}/messages", body) |> json_response(201)
+    unread = Chat.get_member(room.id, peer_id).unread_count
+    second = conn |> post("/api/v1/rooms/#{room.id}/messages", body) |> json_response(201)
+
+    assert first == second
+    assert first["data"]["client_message_id"] == client_message_id
+    assert first["data"]["room_id"] == room.id
+    assert Map.has_key?(first["data"], "receipts")
+    assert Chat.get_member(room.id, peer_id).unread_count == unread
+
+    conflict =
+      conn
+      |> post("/api/v1/rooms/#{room.id}/messages", %{
+        body
+        | "body" => "different payload"
+      })
+      |> json_response(422)
+
+    assert conflict["error"]["message"] == "invalid"
+  end
+
+  test "authenticated read endpoint marks a room message read", context do
+    %{conn: conn, room: room, user_id: user_id, peer_id: peer_id} = context
+    assert {:ok, message} = Chat.send_message(room.id, peer_id, %{body: "please read"})
+    assert Chat.get_member(room.id, user_id).unread_count == 1
+
+    response =
+      conn
+      |> post("/api/rooms/#{room.id}/read", %{"message_id" => message.id})
+      |> json_response(200)
+
+    assert response == %{
+             "data" => %{
+               "room_id" => room.id,
+               "message_id" => message.id,
+               "read" => true,
+               "read_at" => response["data"]["read_at"],
+               "unread_count" => 0,
+               "last_read_sequence" => message.sequence,
+               "high_water_sequence" => message.sequence
+             }
+           }
+
+    assert is_binary(response["data"]["read_at"])
+    assert Chat.get_member(room.id, user_id).unread_count == 0
+  end
+
+  test "v1 history and event replay use bounded sequence cursors", context do
+    %{conn: conn, room: room, peer_id: peer_id} = context
+    for body <- ~w(one two three), do: Chat.send_message(room.id, peer_id, %{body: body})
+
+    history =
+      conn
+      |> get("/api/v1/rooms/#{room.id}/history?after_sequence=0&limit=2")
+      |> json_response(200)
+
+    assert Enum.map(history["data"], & &1["sequence"]) == [1, 2]
+    assert history["next_after_sequence"] == 2
+    assert history["has_more"]
+
+    replay =
+      conn
+      |> get("/api/v1/rooms/#{room.id}/events?after_sequence=0&limit=2")
+      |> json_response(200)
+
+    assert Enum.map(replay["data"], & &1["sequence"]) == [1, 2]
+    assert replay["next_after_sequence"] == 2
+    assert replay["high_water_sequence"] == 3
+
+    error =
+      conn
+      |> get("/api/v1/rooms/#{room.id}/history?after_sequence=4")
+      |> json_response(422)
+
+    assert error["high_water_sequence"] == 3
+  end
+
+  test "room show carries kind and policy, and no type or flat capability keys", context do
+    %{conn: conn, room: room, user_id: user_id} = context
+
+    data = conn |> get("/api/rooms/#{room.id}") |> json_response(200) |> Map.fetch!("data")
+
+    assert data["kind"] == "direct"
+
+    assert Enum.sort(Map.keys(data)) ==
+             Enum.sort(~w(id kind external_key name members policy unread_count
+                          notifications_muted archived))
+
+    assert %{
+             "permissions" => permissions,
+             "frozen" => false,
+             "send_until" => nil,
+             "send_blocked" => false
+           } = data["policy"]
+
+    assert Map.keys(permissions) |> Enum.sort() ==
+             Enum.sort(~w(send react edit_own delete_own hide_message hide_room mute archive
+                          leave remove_member))
+
+    assert permissions["send"] == true
+    assert permissions["edit_own"] == 900
+    assert permissions["leave"] == false
+
+    freeze_room!(room)
+    until = DateTime.add(DateTime.utc_now(), 3600, :second)
+    room |> Ecto.Changeset.change(send_until: until) |> Narada.Repo.update!()
+
+    room.id
+    |> Chat.get_member(user_id)
+    |> Narada.Chat.RoomMember.changeset(%{send_blocked: true})
+    |> Narada.Repo.update!()
+
+    policy =
+      conn |> get("/api/rooms/#{room.id}") |> json_response(200) |> get_in(["data", "policy"])
+
+    assert policy["frozen"] == true
+    assert policy["send_blocked"] == true
+    assert policy["send_until"] == DateTime.to_iso8601(until)
+    assert policy["permissions"]["send"] == false
+    assert policy["permissions"]["edit_own"] == false
+    assert policy["permissions"]["mute"] == true
+
+    [inbox_room] = conn |> get("/api/inbox") |> json_response(200) |> Map.fetch!("data")
+    assert inbox_room["kind"] == "direct"
+    assert inbox_room["policy"] == policy
+  end
+
+  test "v1 history requires authentication", %{room: room} do
+    response =
+      build_conn()
+      |> get("/api/v1/rooms/#{room.id}/history")
+      |> json_response(401)
+
+    assert response["error"]["message"] == "unauthorized"
+  end
+
+  test "read endpoint rejects a message from another room", context do
+    %{conn: conn, room: room, user_id: user_id, peer_id: peer_id} = context
+
+    other_room =
+      room_fixture(%{kind: "direct"}, [
+        %{user_id: user_id, role: "member"},
+        %{user_id: peer_id, role: "member"}
+      ])
+
+    assert {:ok, message} = Chat.send_message(other_room.id, peer_id, %{body: "other"})
+
+    response =
+      conn
+      |> post("/api/rooms/#{room.id}/read", %{"message_id" => message.id})
+      |> json_response(403)
+
+    assert response["error"]["message"] == "forbidden"
+  end
+
+  test "read endpoint requires authentication", %{room: room} do
+    response =
+      build_conn()
+      |> post("/api/rooms/#{room.id}/read", %{"message_id" => Ecto.UUID.generate()})
+      |> json_response(401)
+
+    assert response["error"]["message"] == "unauthorized"
+  end
+end

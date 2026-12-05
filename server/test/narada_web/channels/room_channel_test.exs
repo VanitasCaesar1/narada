@@ -1,0 +1,328 @@
+defmodule NaradaWeb.RoomChannelTest do
+  use NaradaWeb.ChannelCase, async: false
+
+  alias Narada.Chat
+  alias Narada.Chat.{Message, MessageHide, Reaction}
+  alias Narada.Repo
+  alias NaradaWeb.UserSocket
+
+  setup do
+    u1 = Ecto.UUID.generate()
+    u2 = Ecto.UUID.generate()
+
+    room =
+      room_fixture(%{kind: "direct"}, [
+        %{user_id: u1, role: "member"},
+        %{user_id: u2, role: "member"}
+      ])
+
+    %{room: room, u1: u1, u2: u2}
+  end
+
+  test "bad ticket refuses connect" do
+    assert :error = connect(UserSocket, %{}, connect_info: %{auth_token: "bad"})
+  end
+
+  test "non-member refuse join", %{room: room} do
+    stranger = Ecto.UUID.generate()
+    {:ok, socket} = connect(UserSocket, %{}, socket_params(stranger))
+
+    assert {:error, %{reason: "unauthorized"}} =
+             subscribe_and_join(socket, "room:#{room.id}", %{})
+  end
+
+  test "join returns v1 ledger high-water, floor, and read metadata", %{
+    room: room,
+    u1: u1,
+    u2: u2
+  } do
+    {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
+
+    assert {:ok, metadata, _socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
+
+    assert %{kind: "direct", policy: policy} = metadata
+    assert policy.frozen == false
+    assert policy.send_blocked == false
+    assert policy.permissions["send"] == true
+    assert policy.permissions["leave"] == false
+
+    assert Map.drop(metadata, [:kind, :policy]) == %{
+             protocol_version: 1,
+             room_id: room.id,
+             high_water_sequence: 0,
+             event_floor_sequence: 1,
+             joined_sequence: 0,
+             membership_generation: 1,
+             history_start_sequence: 1,
+             last_read_sequence: 0,
+             read_watermarks: %{u1 => 0, u2 => 0},
+             unread_count: 0
+           }
+  end
+
+  test "send broadcasts to other socket; delivered/read", %{room: room, u1: u1, u2: u2} do
+    {:ok, s1} = connect(UserSocket, %{}, socket_params(u1))
+    {:ok, _, s1} = subscribe_and_join(s1, "room:#{room.id}", %{})
+
+    {:ok, s2} = connect(UserSocket, %{}, socket_params(u2))
+    {:ok, _, s2} = subscribe_and_join(s2, "room:#{room.id}", %{})
+
+    # Presence pushes/broadcasts land in the test mailbox and race assert_reply.
+    flush_presence()
+
+    client_message_id = Ecto.UUID.generate()
+
+    ref =
+      push(s1, "message:send", %{
+        "body" => "hello-ch",
+        "client_message_id" => client_message_id
+      })
+
+    assert_reply ref,
+                 :ok,
+                 %{
+                   id: msg_id,
+                   room_id: room_id,
+                   body: "hello-ch",
+                   type: "text",
+                   client_message_id: ^client_message_id,
+                   reactions: [],
+                   receipts: [],
+                   inserted_at: inserted_at
+                 },
+                 5_000
+
+    assert room_id == room.id
+    assert %DateTime{} = inserted_at
+    assert_push "message.new", %{id: ^msg_id, body: "hello-ch"}, 5_000
+    assert_push "message.new", %{id: ^msg_id, body: "hello-ch"}, 5_000
+
+    unread = Chat.get_member(room.id, u2).unread_count
+
+    duplicate_ref =
+      push(s1, "message:send", %{"body" => "hello-ch", "client_message_id" => client_message_id})
+
+    assert_reply duplicate_ref, :ok, %{id: ^msg_id, client_message_id: ^client_message_id}, 5_000
+    refute_push "message.new", %{id: ^msg_id}, 200
+    assert Chat.get_member(room.id, u2).unread_count == unread
+
+    ref2 = push(s2, "receipt:delivered", %{"message_id" => msg_id})
+    assert_reply ref2, :ok, %{}, 5_000
+    ref3 = push(s2, "receipt:read", %{"message_id" => msg_id})
+    assert_reply ref3, :ok, %{}, 5_000
+    assert_push "receipt.read", %{message_id: ^msg_id, through_sequence: 1}, 5_000
+    assert Chat.get_member(room.id, u2).unread_count == 0
+  end
+
+  test "joined room binds reply and every message mutation to that room", %{u1: u1, u2: u2} do
+    {:ok, joined_room} = social_room("joined", u1, u2)
+    {:ok, other_room} = social_room("other", u1, u2)
+    {:ok, target} = Chat.send_message(other_room.id, u1, %{body: "must stay unchanged"})
+
+    {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
+    {:ok, _, socket} = subscribe_and_join(socket, "room:#{joined_room.id}", %{})
+    flush_presence()
+
+    reply_ref =
+      push(socket, "message:send", %{
+        "body" => "cross-room reply",
+        "reply_to_id" => target.id
+      })
+
+    assert_reply reply_ref, :error, %{reason: "invalid_reply"}, 5_000
+
+    commands = [
+      {"message:edit", %{"message_id" => target.id, "body" => "changed"}},
+      {"message:delete", %{"message_id" => target.id}},
+      {"message:hide", %{"message_id" => target.id}},
+      {"reaction:toggle", %{"message_id" => target.id, "emoji" => "👍"}}
+    ]
+
+    Enum.each(commands, fn {event, payload} ->
+      ref = push(socket, event, payload)
+      assert_reply ref, :error, %{reason: "not_found"}, 5_000
+    end)
+
+    unchanged = Repo.get!(Message, target.id)
+    assert unchanged.body == "must stay unchanged"
+    assert is_nil(unchanged.deleted_at)
+    refute Repo.get_by(MessageHide, message_id: target.id, user_id: u1)
+    refute Repo.get_by(Reaction, message_id: target.id, user_id: u1)
+
+    valid_ref = push(socket, "message:send", %{"body" => "channel still alive"})
+    assert_reply valid_ref, :ok, %{room_id: room_id}, 5_000
+    assert room_id == joined_room.id
+  end
+
+  test "malformed commands return stable errors without terminating the channel", %{
+    room: room,
+    u1: u1
+  } do
+    {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
+    {:ok, _, socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
+    flush_presence()
+
+    commands = [
+      {"message:send", []},
+      {"message:edit", %{"message_id" => "bad"}},
+      {"message:delete", %{"message_id" => "bad"}},
+      {"message:hide", %{"message_id" => "bad"}},
+      {"reaction:toggle", %{"message_id" => "bad"}},
+      {"receipt:delivered", %{"message_id" => "bad"}},
+      {"receipt:read", %{}},
+      {"typing", %{"typing" => "yes"}},
+      {"unknown:command", %{}}
+    ]
+
+    Enum.each(commands, fn {event, payload} ->
+      ref = push(socket, event, payload)
+      assert_reply ref, :error, %{reason: "invalid_payload"}, 5_000
+    end)
+
+    valid_ref = push(socket, "message:send", %{"body" => "still connected"})
+    assert_reply valid_ref, :ok, %{body: "still connected"}, 5_000
+  end
+
+  test "removed group member receives removal event and channel stops", %{u1: u1, u2: u2} do
+    room = group_room_fixture(u1, [u2])
+
+    {:ok, socket} = connect(UserSocket, %{}, socket_params(u2))
+    {:ok, _, socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
+    flush_presence()
+
+    monitor = Process.monitor(socket.channel_pid)
+    assert {:ok, _} = Chat.remove_member(room.id, u1, u2)
+    assert_push "member.removed", %{user_id: ^u2}, 5_000
+    assert_receive {:DOWN, ^monitor, :process, _, :normal}, 5_000
+  end
+
+  test "admin removal stops only that room's channel and leaves the socket and other rooms", %{
+    u1: u1,
+    u2: u2
+  } do
+    room = group_room_fixture(u1, [u2])
+    other = group_room_fixture(u1, [u2])
+    delegate_id = Ecto.UUID.generate()
+    assert {:ok, _} = Chat.ensure_member(room, %{user_id: delegate_id, role: "member"})
+    assert {:ok, _} = Chat.ensure_member(other, %{user_id: delegate_id, role: "member"})
+
+    {:ok, base} = connect(UserSocket, %{}, socket_params(delegate_id))
+    {:ok, _, socket} = subscribe_and_join(base, "room:#{room.id}", %{})
+    {:ok, _, other_socket} = subscribe_and_join(base, "room:#{other.id}", %{})
+    flush_presence()
+    monitor = Process.monitor(socket.channel_pid)
+    other_monitor = Process.monitor(other_socket.channel_pid)
+
+    assert {:ok, :removed} =
+             Chat.remove_member_by_admin(room.id, delegate_id, "removed by admin")
+
+    assert_push "member.removed", %{user_id: ^delegate_id, reason: "removed by admin"}, 5_000
+    assert_receive {:DOWN, ^monitor, :process, _, :normal}, 5_000
+    refute_receive {:DOWN, ^other_monitor, :process, _, _}, 200
+
+    ref = push(other_socket, "message:send", %{"body" => "still connected"})
+    assert_reply ref, :ok, %{body: "still connected"}, 5_000
+    refute Chat.member?(room.id, delegate_id)
+    assert Chat.member?(other.id, delegate_id)
+  end
+
+  describe "policy refusals" do
+    setup %{room: room, u1: u1, u2: u2} do
+      {:ok, message} = Chat.send_message(room.id, u1, %{body: "before"})
+      {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
+      {:ok, _, socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
+      flush_presence()
+      %{socket: socket, message: message, peer: u2}
+    end
+
+    test "a frozen room answers every write with frozen", %{
+      socket: socket,
+      room: room,
+      message: message
+    } do
+      freeze_room!(room)
+
+      for {s, event, payload} <- all_writes(socket, message),
+          do: assert_reason(s, event, payload, "frozen")
+    end
+
+    test "a blocked member gets send_blocked", %{
+      socket: socket,
+      room: room,
+      u1: u1,
+      message: message
+    } do
+      room.id
+      |> Chat.get_member(u1)
+      |> Narada.Chat.RoomMember.changeset(%{send_blocked: true})
+      |> Repo.update!()
+
+      for {s, event, payload} <- all_writes(socket, message),
+          do: assert_reason(s, event, payload, "send_blocked")
+    end
+
+    test "a room past send_until gets expired", %{socket: socket, room: room, message: message} do
+      past = DateTime.add(DateTime.utc_now(), -60, :second)
+      room |> Ecto.Changeset.change(send_until: past) |> Repo.update!()
+
+      for {s, event, payload} <- all_writes(socket, message),
+          do: assert_reason(s, event, payload, "expired")
+    end
+
+    test "a permission the profile lacks gets not_permitted", %{socket: socket, message: message} do
+      previous = Application.get_env(:narada, Narada.Policy)
+
+      Application.put_env(:narada, Narada.Policy,
+        overrides: %{
+          "direct" => %{
+            "member" => %{
+              "send" => false,
+              "edit_own" => false,
+              "delete_own" => false,
+              "hide_message" => false,
+              "react" => false
+            }
+          }
+        }
+      )
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:narada, Narada.Policy, previous),
+          else: Application.delete_env(:narada, Narada.Policy)
+      end)
+
+      for {s, event, payload} <- all_writes(socket, message),
+          do: assert_reason(s, event, payload, "not_permitted")
+    end
+  end
+
+  defp assert_reason(socket, event, payload, reason) do
+    ref = push(socket, event, payload)
+    assert_reply ref, :error, %{reason: ^reason}, 5_000
+  end
+
+  defp all_writes(socket, message) do
+    [
+      {"message:send", %{"body" => "x"}},
+      {"message:edit", %{"message_id" => message.id, "body" => "y"}},
+      {"message:delete", %{"message_id" => message.id}},
+      {"message:hide", %{"message_id" => message.id}},
+      {"reaction:toggle", %{"message_id" => message.id, "emoji" => "👍"}}
+    ]
+    |> Enum.map(fn {event, payload} -> {socket, event, payload} end)
+  end
+
+  defp flush_presence do
+    receive do
+      %Phoenix.Socket.Message{event: "presence_" <> _} -> flush_presence()
+      %Phoenix.Socket.Broadcast{event: "presence_" <> _} -> flush_presence()
+    after
+      100 -> :ok
+    end
+  end
+
+  defp social_room(label, u1, u2) do
+    {:ok, direct_room_fixture(u1, u2, %{external_key: "dm-#{label}-#{Ecto.UUID.generate()}"})}
+  end
+end

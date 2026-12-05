@@ -1,0 +1,365 @@
+defmodule Narada.AttachmentsTest do
+  use Narada.DataCase, async: false
+  use Oban.Testing, repo: Narada.Repo
+
+  alias Narada.{Attachments, Chat, Repo}
+  alias Narada.Attachments.{DeletionWorker, UploadSession}
+  alias Narada.Chat.Message
+  alias Narada.Storage.{DeleteObjectWorker, Memory}
+
+  test "allocates, uploads, completes, attaches, and authorizes a download URL" do
+    sender_id = Ecto.UUID.generate()
+    recipient_id = Ecto.UUID.generate()
+
+    room = direct_room_fixture(sender_id, recipient_id)
+    body = :binary.copy("a", 1_024)
+    attrs = file_attrs(body: body)
+
+    assert {:ok, [allocation]} = Attachments.allocate(room.id, sender_id, [attrs])
+
+    assert allocation.retention_policy == "permanent"
+    assert allocation.storage_key == "attachments/#{room.id}/#{allocation.id}"
+    assert allocation.upload.method == "PUT"
+    assert allocation.upload.url =~ allocation.storage_key
+    assert %DateTime{} = allocation.upload.expires_at
+    assert allocation.upload.headers["content-md5"] == Base.encode64(:crypto.hash(:md5, body))
+    assert allocation.upload.headers["content-type"] == "application/pdf"
+
+    session = Repo.get!(UploadSession, allocation.id)
+    assert session.checksum_sha256 == attrs["checksum_sha256"]
+    assert session.checksum_md5 == attrs["checksum_md5"]
+
+    :ok = Memory.put(allocation.storage_key, body, allocation.upload.headers["content-md5"])
+
+    assert {:ok, %UploadSession{state: "verified"}} =
+             Attachments.complete(allocation.id, sender_id)
+
+    {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "attachment follows"})
+
+    assert {:ok, [attachment]} =
+             Attachments.attach(message.id, sender_id, [allocation.id], Ecto.UUID.generate())
+
+    assert attachment.checksum_sha256 == attrs["checksum_sha256"]
+    persisted_message = Narada.Repo.get!(Narada.Chat.Message, message.id)
+    assert persisted_message.custom["attachment_id"] == attachment.id
+    assert persisted_message.custom["attachment_ids"] == [attachment.id]
+
+    assert {:ok, download} = Attachments.authorize_download(attachment.id, recipient_id)
+    assert download.url =~ attachment.storage_key
+    assert download.filename == "scan.pdf"
+    assert download.content_type == "application/pdf"
+    assert download.size_bytes == 1_024
+    assert %DateTime{} = download.expires_at
+
+    assert {:error, :not_found} =
+             Attachments.authorize_download(attachment.id, Ecto.UUID.generate())
+
+    assert {:ok, deletion} = Attachments.delete_attachment(attachment.id, sender_id)
+    assert deletion.deletion_state == "deletion_pending"
+
+    assert_enqueued(worker: DeletionWorker, args: %{attachment_id: attachment.id})
+
+    assert {:error, :not_found} = Attachments.authorize_download(attachment.id, recipient_id)
+  end
+
+  describe "allocate" do
+    setup do
+      owner_id = Ecto.UUID.generate()
+      %{owner_id: owner_id, room: direct_room_fixture(owner_id, Ecto.UUID.generate())}
+    end
+
+    test "requires both checksums", %{owner_id: owner_id, room: room} do
+      for key <- ["checksum_sha256", "checksum_md5"] do
+        assert {:error, :invalid_checksum} =
+                 Attachments.allocate(room.id, owner_id, [Map.delete(file_attrs(), key)])
+      end
+
+      assert {:error, :invalid_checksum} =
+               Attachments.allocate(room.id, owner_id, [
+                 Map.put(file_attrs(), "checksum_md5", "not-hex")
+               ])
+    end
+
+    test "storage is required", %{owner_id: owner_id, room: room} do
+      with_storage_adapter(nil, fn ->
+        assert {:error, :storage_not_configured} =
+                 Attachments.allocate(room.id, owner_id, [file_attrs()])
+
+        assert {:error, :storage_not_configured} =
+                 Attachments.complete(Ecto.UUID.generate(), owner_id)
+      end)
+    end
+
+    test "the storage prefix leads the key", %{owner_id: owner_id, room: room} do
+      with_storage_adapter(Memory, [prefix: "prod/"], fn ->
+        assert {:ok, [allocation]} = Attachments.allocate(room.id, owner_id, [file_attrs()])
+        assert allocation.storage_key == "prod/attachments/#{room.id}/#{allocation.id}"
+      end)
+    end
+  end
+
+  describe "complete" do
+    setup do
+      owner_id = Ecto.UUID.generate()
+      room = direct_room_fixture(owner_id, Ecto.UUID.generate())
+      body = :binary.copy("a", 1_024)
+      {:ok, [allocation]} = Attachments.allocate(room.id, owner_id, [file_attrs(body: body)])
+      md5 = allocation.upload.headers["content-md5"]
+      %{owner_id: owner_id, room: room, allocation: allocation, body: body, md5: md5}
+    end
+
+    test "a missing object is incomplete and the session stays allocated", ctx do
+      assert {:error, :upload_incomplete} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+      assert Repo.get!(UploadSession, ctx.allocation.id).state == "allocated"
+    end
+
+    test "a storage error is unavailable", ctx do
+      Memory.stub_head(ctx.allocation.storage_key, fn -> {:error, :timeout} end)
+
+      assert {:error, :storage_unavailable} =
+               Attachments.complete(ctx.allocation.id, ctx.owner_id)
+
+      assert Repo.get!(UploadSession, ctx.allocation.id).state == "allocated"
+    end
+
+    test "an abandoned or expired session is an invalid state", ctx do
+      expired = Repo.get!(UploadSession, ctx.allocation.id)
+
+      expired
+      |> Ecto.Changeset.change(expires_at: DateTime.add(DateTime.utc_now(), -1, :hour))
+      |> Repo.update!()
+
+      assert {:error, :invalid_state} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+
+      expired
+      |> Ecto.Changeset.change(state: "abandoned", expires_at: nil)
+      |> Repo.update!()
+
+      assert {:error, :invalid_state} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+    end
+
+    test "a sweep between head and update is an invalid state", ctx do
+      :ok = Memory.put(ctx.allocation.storage_key, ctx.body, ctx.md5)
+
+      Memory.stub_head(ctx.allocation.storage_key, fn ->
+        Repo.get!(UploadSession, ctx.allocation.id)
+        |> Ecto.Changeset.change(state: "abandoned")
+        |> Repo.update!()
+
+        {:ok, %{size: 1_024, content_type: "application/pdf"}}
+      end)
+
+      assert {:error, :invalid_state} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+    end
+
+    test "a size mismatch abandons the session and leaves a deletion job", ctx do
+      Memory.stub_head(ctx.allocation.storage_key, fn ->
+        {:ok, %{size: 10, content_type: "application/pdf"}}
+      end)
+
+      assert {:error, :verification_mismatch} =
+               Attachments.complete(ctx.allocation.id, ctx.owner_id)
+
+      assert Repo.get!(UploadSession, ctx.allocation.id).state == "abandoned"
+      assert_enqueued(worker: DeleteObjectWorker, args: %{key: ctx.allocation.storage_key})
+    end
+
+    test "a content type mismatch abandons the session", ctx do
+      Memory.stub_head(ctx.allocation.storage_key, fn ->
+        {:ok, %{size: 1_024, content_type: "image/png"}}
+      end)
+
+      assert {:error, :verification_mismatch} =
+               Attachments.complete(ctx.allocation.id, ctx.owner_id)
+
+      assert Repo.get!(UploadSession, ctx.allocation.id).state == "abandoned"
+      assert_enqueued(worker: DeleteObjectWorker, args: %{key: ctx.allocation.storage_key})
+    end
+
+    test "completing twice returns the same response", ctx do
+      :ok = Memory.put(ctx.allocation.storage_key, ctx.body, ctx.md5)
+      assert {:ok, first} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+      assert {:ok, second} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+      assert {first.id, first.state} == {second.id, second.state}
+      assert second.state == "verified"
+    end
+
+    test "another user's session is not found", ctx do
+      :ok = Memory.put(ctx.allocation.storage_key, ctx.body, ctx.md5)
+      assert {:error, :not_found} = Attachments.complete(ctx.allocation.id, Ecto.UUID.generate())
+      assert {:error, :not_found} = Attachments.complete("nope", ctx.owner_id)
+      assert Repo.get!(UploadSession, ctx.allocation.id).state == "allocated"
+    end
+  end
+
+  test "attach takes the room lock before the message lock" do
+    # Needs real connections, so the sandbox runs in :auto mode and the test cleans up
+    # after itself. The test holds the room lock and waits until attach is blocked on it.
+    # Locking the message then succeeds only if attach does not already hold the message,
+    # which is the room-then-message order edit uses. Before the fix attach held the
+    # message and waited for the room, so this lock hit lock_timeout or a deadlock.
+    Ecto.Adapters.SQL.Sandbox.mode(Repo, :auto)
+    sender_id = Ecto.UUID.generate()
+    room = direct_room_fixture(sender_id, Ecto.UUID.generate())
+
+    on_exit(fn ->
+      Ecto.Adapters.SQL.Sandbox.mode(Repo, :auto)
+      Repo.delete_all(from r in Narada.Chat.Room, where: r.id == ^room.id)
+      # The module is async: false, so every committed job here is this test's.
+      Repo.delete_all(Oban.Job)
+      Ecto.Adapters.SQL.Sandbox.mode(Repo, :manual)
+    end)
+
+    allocation = verified_upload!(room.id, sender_id)
+    {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "locked"})
+
+    {:ok, {:ok, task}} =
+      Repo.transaction(fn ->
+        Repo.query!("SELECT 1 FROM rooms WHERE id = $1 FOR UPDATE", [Ecto.UUID.dump!(room.id)])
+
+        task =
+          Task.async(fn ->
+            Attachments.attach(message.id, sender_id, [allocation.id], Ecto.UUID.generate())
+          end)
+
+        wait_for_blocked_backend()
+
+        Repo.query!("SET LOCAL lock_timeout = '2s'")
+
+        Repo.query!("SELECT 1 FROM messages WHERE id = $1 FOR UPDATE", [
+          Ecto.UUID.dump!(message.id)
+        ])
+
+        {:ok, task}
+      end)
+
+    assert {:ok, [_attachment]} = Task.await(task, 10_000)
+  end
+
+  test "download is refused without storage" do
+    sender_id = Ecto.UUID.generate()
+    room = direct_room_fixture(sender_id, Ecto.UUID.generate())
+    allocation = verified_upload!(room.id, sender_id)
+    {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "file"})
+
+    {:ok, [attachment]} =
+      Attachments.attach(message.id, sender_id, [allocation.id], Ecto.UUID.generate())
+
+    with_storage_adapter(nil, fn ->
+      assert {:error, :storage_not_configured} =
+               Attachments.authorize_download(attachment.id, sender_id)
+    end)
+  end
+
+  test "rejects oversized batches and files" do
+    assert {:error, :invalid_file_count} =
+             Attachments.allocate(
+               Ecto.UUID.generate(),
+               Ecto.UUID.generate(),
+               List.duplicate(%{}, 11)
+             )
+  end
+
+  test "allocation is refused in a frozen room" do
+    owner_id = Ecto.UUID.generate()
+    room = direct_room_fixture(owner_id, Ecto.UUID.generate())
+
+    assert {:ok, [_allocation]} = Attachments.allocate(room.id, owner_id, [file_attrs()])
+
+    room = freeze_room!(room)
+    assert {:error, :frozen} = Attachments.allocate(room.id, owner_id, [file_attrs()])
+  end
+
+  test "attach requires an owned nondeleted message in the upload room" do
+    owner_id = Ecto.UUID.generate()
+    other_id = Ecto.UUID.generate()
+
+    room = direct_room_fixture(owner_id, other_id)
+
+    allocation = verified_upload!(room.id, owner_id)
+    {:ok, other_message} = Chat.send_message(room.id, other_id, %{body: "not yours"})
+
+    assert {:error, :not_found} =
+             Attachments.attach(
+               other_message.id,
+               owner_id,
+               [allocation.id],
+               Ecto.UUID.generate()
+             )
+
+    {:ok, own_message} = Chat.send_message(room.id, owner_id, %{body: "deleted"})
+    own_message |> Message.changeset(%{deleted_at: DateTime.utc_now()}) |> Repo.update!()
+
+    assert {:error, :not_found} =
+             Attachments.attach(
+               own_message.id,
+               owner_id,
+               [allocation.id],
+               Ecto.UUID.generate()
+             )
+
+    other_room = direct_room_fixture(owner_id, Ecto.UUID.generate())
+
+    other_allocation = verified_upload!(other_room.id, owner_id)
+    {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "wrong room"})
+
+    assert {:error, :invalid_upload_session} =
+             Attachments.attach(
+               message.id,
+               owner_id,
+               [other_allocation.id],
+               Ecto.UUID.generate()
+             )
+  end
+
+  test "attach rechecks the frozen state" do
+    owner_id = Ecto.UUID.generate()
+    room = direct_room_fixture(owner_id, Ecto.UUID.generate())
+
+    second = verified_upload!(room.id, owner_id, filename: "second.pdf")
+    {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "files"})
+
+    freeze_room!(room)
+
+    assert {:error, :frozen} =
+             Attachments.attach(message.id, owner_id, [second.id], Ecto.UUID.generate())
+  end
+
+  # Waits until another backend is blocked on a lock this connection holds.
+  defp wait_for_blocked_backend(attempts \\ 100) do
+    %{rows: [[blocked]]} =
+      Repo.query!(
+        "SELECT count(*) FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+      )
+
+    cond do
+      blocked > 0 ->
+        :ok
+
+      attempts == 0 ->
+        flunk("attach never blocked on the room lock")
+
+      true ->
+        Process.sleep(50)
+        wait_for_blocked_backend(attempts - 1)
+    end
+  end
+
+  defp with_storage_adapter(adapter, fun), do: with_storage_adapter(adapter, [], fun)
+
+  defp with_storage_adapter(adapter, opts, fun) do
+    previous = Application.get_env(:narada, Narada.Storage)
+
+    Application.put_env(
+      :narada,
+      Narada.Storage,
+      Keyword.merge([adapter: adapter, prefix: ""], opts)
+    )
+
+    try do
+      fun.()
+    after
+      Application.put_env(:narada, Narada.Storage, previous)
+    end
+  end
+end

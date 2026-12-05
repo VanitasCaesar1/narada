@@ -1,0 +1,132 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: server
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.18.4"
+          otp-version: "27.3"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            server/deps
+            server/_build
+          key: mix-lint-${{ runner.os }}-${{ hashFiles('server/mix.lock') }}
+          restore-keys: mix-lint-${{ runner.os }}-
+      - run: mix deps.get --check-locked
+      - run: mix check.static
+      - name: Credo (advisory)
+        run: mix credo
+        continue-on-error: true
+
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: server
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["15", "17"]
+    name: test (postgres ${{ matrix.postgres }})
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MIX_ENV: test
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/narada_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.18.4"
+          otp-version: "27.3"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            server/deps
+            server/_build
+          key: mix-${{ runner.os }}-${{ hashFiles('server/mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-
+      - run: mix deps.get
+      - run: mix test
+      - run: mix ecto.rollback --all && mix ecto.migrate
+
+  prod-config:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.18.4"
+          otp-version: "27.3"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            server/deps
+            server/_build
+          key: mix-prod-${{ runner.os }}-${{ hashFiles('server/mix.lock') }}
+          restore-keys: mix-prod-${{ runner.os }}-
+      - run: scripts/ci/prod-config-check.sh
+
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the images
+        run: docker compose -f compose.yaml -f compose.smoke.yaml build
+      - name: Run the smoke test
+        run: docker compose -f compose.yaml -f compose.smoke.yaml run --rm smoke
+      - name: Show the logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.smoke.yaml logs --no-color --tail=200
+      - name: Tear down
+        if: always()
+        run: docker compose -f compose.yaml -f compose.smoke.yaml down -v
+
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan for secrets with gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            dir . --redact --no-banner --config .gitleaks.toml
+      - name: Check for local paths, personal emails and public IP addresses
+        run: scripts/check-hygiene

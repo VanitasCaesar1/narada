@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+.egm/
+.DS_Store
+/tmp/

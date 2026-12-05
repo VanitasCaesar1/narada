@@ -1,0 +1,98 @@
+# One-command dev stack: `docker compose up -d --build narada`.
+#
+# Every credential below is a development literal. Do not reuse any of them in
+# a real deployment: generate your own (see the README).
+#
+# The server holds only the sha256 of the dev admin key, in NARADA_ADMIN_API_KEYS.
+# compose.smoke.yaml holds the key itself, for the smoke test.
+name: narada
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: narada
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d narada"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # S3-compatible object store for attachments (SeaweedFS S3 gateway).
+  s3:
+    image: chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    entrypoint: ["weed"]
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -master.volumeSizeLimitMB=256
+      - -volume.max=8
+    volumes:
+      - ./scripts/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+      - s3-data:/data
+    ports:
+      - "8333:8333"
+
+  # Creates the bucket once the gateway answers, then exits.
+  createbucket:
+    image: curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+    depends_on:
+      s3:
+        condition: service_started
+    restart: "no"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        until code=$$(curl -sS -o /dev/null -w '%{http_code}' --aws-sigv4 'aws:amz:us-east-1:s3' \
+            --user minioadmin:minioadmin -X PUT http://s3:8333/narada) \
+          && { [ "$$code" = 200 ] || [ "$$code" = 409 ]; }; do
+          echo "waiting for the bucket (last status: $${code:-none})"
+          sleep 2
+        done
+        echo "bucket narada ready"
+
+  narada:
+    build: .
+    image: narada:dev
+    depends_on:
+      db:
+        condition: service_healthy
+      createbucket:
+        condition: service_completed_successfully
+    ports:
+      - "4000:4000"
+    environment:
+      DATABASE_URL: ecto://postgres:postgres@db/narada
+      SECRET_KEY_BASE: 677adce3c88fdaa8184f1523a8ce11b85d7b97e2c14f1544242f7771404eb149
+      PHX_HOST: localhost
+      PHX_SERVER: "true"
+      PORT: "4000"
+      NARADA_PUBLIC_URL: http://localhost:4000
+      NARADA_FORCE_SSL: "false"
+      NARADA_AUTH_MODE: hs256
+      NARADA_HS256_SECRET: aedc3904d8012df474da481af59e300c622fa1d0e117d24cc9f67e9f4445662d
+      NARADA_ADMIN_API_KEYS: smoke:51480235390ca369ed2dbfddee040e2ab9ec4195a92c98e0453a8bc9fafbd21f
+      NARADA_ADMIN_TOKEN_MINT: "true"
+      NARADA_S3_ENDPOINT: http://s3:8333
+      NARADA_S3_PUBLIC_ENDPOINT: http://localhost:8333
+      NARADA_S3_REGION: us-east-1
+      NARADA_S3_BUCKET: narada
+      NARADA_S3_ACCESS_KEY_ID: minioadmin
+      NARADA_S3_SECRET_ACCESS_KEY: minioadmin
+      NARADA_S3_FORCE_PATH_STYLE: "true"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+volumes:
+  db-data:
+  s3-data:

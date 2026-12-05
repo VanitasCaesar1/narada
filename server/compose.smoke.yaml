@@ -1,0 +1,20 @@
+# Adds the smoke test to compose.yaml:
+#   docker compose -f compose.yaml -f compose.smoke.yaml run --rm smoke
+services:
+  narada:
+    environment:
+      NARADA_PUBLIC_URL: http://narada:4000
+      NARADA_S3_PUBLIC_ENDPOINT: http://s3:8333
+
+  smoke:
+    build:
+      context: scripts
+      dockerfile: smoke.Dockerfile
+    depends_on:
+      narada:
+        condition: service_healthy
+    environment:
+      NARADA_URL: http://narada:4000
+      # The plaintext of the key whose sha256 is in compose.yaml.
+      SMOKE_ADMIN_KEY: ab27f13eb30ca9d3557c6385a8e8e543a12b2d5712a5ffca1f9a2f241860c5eb
+    command: ["/smoke/smoke.sh"]

@@ -1,0 +1,8 @@
+# Allow-list: the Dockerfile copies only these paths.
+*
+!mix.exs
+!mix.lock
+!config
+!priv
+!lib
+!rel

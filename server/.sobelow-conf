@@ -1,0 +1,25 @@
+# Sobelow configuration, read by `mix sobelow --config`.
+# Config-level checks are ignored here, each with its reason. Code-level findings are skipped
+# one by one with @sobelow_skip at the code, each with a comment that gives the reason
+# (`skip: true` makes sobelow honour them).
+[
+  verbose: false,
+  private: false,
+  skip: true,
+  router: "",
+  exit: "low",
+  format: "txt",
+  out: "",
+  threshold: "low",
+  ignore: [
+    # TLS ends at the reverse proxy. The app redirects to https itself through
+    # NaradaWeb.Plugs.ForceSSL (NARADA_FORCE_SSL, on by default), which reads the
+    # forwarded protocol. Sobelow looks only for Phoenix's endpoint `force_ssl` setting.
+    "Config.HTTPS",
+    # The socket's origin is checked by the runtime `check_origins` setting, which is derived
+    # from the configured host and NARADA_CORS origins (config/runtime.exs). The static check
+    # cannot see runtime config.
+    "Config.CSWH"
+  ],
+  ignore_files: []
+]

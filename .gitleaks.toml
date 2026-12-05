@@ -1,0 +1,13 @@
+title = "Narada gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Development and test literals: dev and test config, the test suite, the compose stack and the smoke script"
+paths = [
+  '''server/config/(dev|test)\.exs''',
+  '''server/test/.*''',
+  '''server/compose(\.smoke)?\.yaml''',
+  '''server/scripts/smoke\.sh''',
+]

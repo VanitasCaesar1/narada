@@ -1,0 +1,310 @@
+defmodule Narada.LedgerTest do
+  use Narada.DataCase, async: false
+
+  alias Narada.Chat
+  alias Narada.Chat.{ClientOperation, Message, Reaction, Room, RoomEvent, RoomMember}
+  alias Narada.Ledger
+
+  setup do
+    sender_id = Ecto.UUID.generate()
+    recipient_id = Ecto.UUID.generate()
+
+    room = direct_room_fixture(sender_id, recipient_id)
+
+    %{room: room, sender_id: sender_id, recipient_id: recipient_id}
+  end
+
+  describe "ordered creation" do
+    test "allocates gap-free sequences and rolls the whole projection back", context do
+      %{room: room, sender_id: sender_id} = context
+
+      messages =
+        Enum.map(1..4, fn index ->
+          {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "message #{index}"})
+          message
+        end)
+
+      assert messages |> Enum.map(& &1.sequence) |> Enum.sort() == [1, 2, 3, 4]
+      assert Enum.all?(messages, &(&1.revision == 1 and &1.sequence == &1.last_event_sequence))
+      assert Enum.all?(messages, &Regex.match?(~r/^[0-9a-f]{64}$/, &1.request_fingerprint))
+
+      assert Repo.get!(Room, room.id).high_water_sequence == 4
+
+      assert Repo.all(
+               from(event in RoomEvent,
+                 where: event.room_id == ^room.id,
+                 order_by: event.sequence,
+                 select: {event.sequence, event.type}
+               )
+             ) == Enum.map(1..4, &{&1, "message.created"})
+
+      result =
+        Ecto.Multi.new()
+        |> Chat.message_multi(:message, room, sender_id, %{body: "must roll back"})
+        |> Ecto.Multi.run(:forced, fn _repo, _changes -> {:error, :forced} end)
+        |> Repo.transaction()
+
+      assert {:error, :forced, :forced, _changes} = result
+      assert Repo.get!(Room, room.id).high_water_sequence == 4
+      refute Repo.get_by(Message, body: "must roll back")
+      assert Repo.aggregate(from(e in RoomEvent, where: e.room_id == ^room.id), :count) == 4
+    end
+
+    test "replays the same operation and rejects a changed request", context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+      operation_id = Ecto.UUID.generate()
+
+      attrs = %{body: "retry-safe", client_message_id: operation_id}
+      assert {:ok, first} = Chat.send_message(room.id, sender_id, attrs)
+      unread = Chat.get_member(room.id, recipient_id).unread_count
+
+      assert {:ok, replay} = Chat.send_message(room.id, sender_id, attrs)
+      assert replay.id == first.id
+      assert Repo.get!(Room, room.id).high_water_sequence == 1
+      assert Chat.get_member(room.id, recipient_id).unread_count == unread
+      assert Repo.aggregate(ClientOperation, :count) == 1
+
+      assert {:error, :operation_conflict} =
+               Chat.send_message(room.id, sender_id, %{
+                 body: "changed retry",
+                 client_message_id: operation_id
+               })
+    end
+  end
+
+  describe "versioned mutations" do
+    test "enforces revisions and keeps deletion terminal and redacted", context do
+      %{room: room, sender_id: sender_id} = context
+      {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "original"})
+      edit_operation = Ecto.UUID.generate()
+
+      assert {:ok, edited} =
+               Chat.edit_message(
+                 message.id,
+                 sender_id,
+                 room.id,
+                 "edited",
+                 1,
+                 edit_operation
+               )
+
+      assert %{body: "edited", revision: 2, last_event_sequence: 2} = edited
+
+      assert {:ok, replay} =
+               Chat.edit_message(
+                 message.id,
+                 sender_id,
+                 room.id,
+                 "edited",
+                 1,
+                 edit_operation
+               )
+
+      assert replay.id == edited.id
+
+      assert {:error, {:stale_revision, 2}} =
+               Chat.edit_message(
+                 message.id,
+                 sender_id,
+                 room.id,
+                 "stale",
+                 1,
+                 Ecto.UUID.generate()
+               )
+
+      assert {:ok, tombstone} =
+               Chat.delete_message(
+                 message.id,
+                 sender_id,
+                 room.id,
+                 2,
+                 Ecto.UUID.generate()
+               )
+
+      assert tombstone.revision == 3
+      assert tombstone.last_event_sequence == 3
+      assert is_nil(tombstone.body)
+      assert tombstone.custom == %{}
+      assert tombstone.deleted_at
+
+      assert {:error, :already_deleted} =
+               Chat.edit_message(
+                 message.id,
+                 sender_id,
+                 room.id,
+                 "restore",
+                 3,
+                 Ecto.UUID.generate()
+               )
+    end
+
+    test "explicit reaction add and remove are replay-safe desired-state operations", context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+      {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "react"})
+      add_operation = Ecto.UUID.generate()
+
+      assert {:ok, :added} =
+               Chat.set_reaction(message.id, recipient_id, "👍", true, room.id, add_operation)
+
+      assert {:ok, :added} =
+               Chat.set_reaction(message.id, recipient_id, "👍", true, room.id, add_operation)
+
+      assert Repo.aggregate(Reaction, :count) == 1
+      assert Repo.get!(Room, room.id).high_water_sequence == 2
+
+      assert {:error, :operation_conflict} =
+               Chat.set_reaction(message.id, recipient_id, "👍", false, room.id, add_operation)
+
+      assert {:ok, :removed} =
+               Chat.set_reaction(
+                 message.id,
+                 recipient_id,
+                 "👍",
+                 false,
+                 room.id,
+                 Ecto.UUID.generate()
+               )
+
+      refute Repo.get_by(Reaction,
+               message_id: message.id,
+               user_id: recipient_id,
+               emoji: "👍"
+             )
+
+      assert Repo.get!(Message, message.id).last_event_sequence == 3
+    end
+  end
+
+  describe "read cursors and replay" do
+    test "keeps the read cursor monotonic while a newer message commits", context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+      {:ok, first} = Chat.send_message(room.id, sender_id, %{body: "first"})
+
+      assert {:ok, newer} = Chat.send_message(room.id, sender_id, %{body: "newer"})
+      assert {:ok, _receipt} = Chat.mark_read(first.id, recipient_id, room.id)
+
+      member = Chat.get_member(room.id, recipient_id)
+      assert member.last_read_sequence == first.sequence
+      assert member.unread_count == 1
+
+      assert {:ok, _receipt} = Chat.mark_read(first.id, recipient_id, room.id)
+      assert Chat.get_member(room.id, recipient_id).last_read_sequence == first.sequence
+
+      assert {:ok, _receipt} = Chat.mark_read(newer.id, recipient_id, room.id)
+      assert %{last_read_sequence: 2, unread_count: 0} = Chat.get_member(room.id, recipient_id)
+    end
+
+    test "paginates history and replay and reports floor and cursor errors", context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+
+      for body <- ~w(one two three), do: Chat.send_message(room.id, sender_id, %{body: body})
+
+      assert {:ok, first_page} = Ledger.history(room.id, recipient_id, after: 0, limit: 2)
+      assert Enum.map(first_page.data, & &1.sequence) == [1, 2]
+      assert first_page.next_after_sequence == 2
+      assert first_page.has_more
+
+      assert {:ok, second_page} =
+               Ledger.history(room.id, recipient_id,
+                 after: first_page.next_after_sequence,
+                 limit: 2
+               )
+
+      assert Enum.map(second_page.data, & &1.sequence) == [3]
+      refute second_page.has_more
+      assert {:error, {:after_high_water, 3}} = Ledger.history(room.id, recipient_id, after: 4)
+
+      assert {:ok, replay_page} = Ledger.replay(room.id, recipient_id, 0, limit: 2)
+      assert Enum.map(replay_page.data, & &1.sequence) == [1, 2]
+      assert replay_page.next_after_sequence == 2
+      assert replay_page.has_more
+
+      member = Chat.get_member(room.id, recipient_id)
+
+      {:ok, _member} =
+        member |> RoomMember.changeset(%{history_start_sequence: 2}) |> Repo.update()
+
+      assert {:error, {:history_floor, 2}} = Ledger.history(room.id, recipient_id, before: 1)
+
+      room = Repo.get!(Room, room.id)
+      {:ok, _room} = room |> Room.changeset(%{event_floor_sequence: 2}) |> Repo.update()
+      assert {:error, {:event_floor, 2}} = Ledger.replay(room.id, recipient_id, 0)
+    end
+  end
+
+  describe "redaction and hides in replay" do
+    test "edit and delete remove earlier bodies from the stored events", context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+
+      {:ok, message} =
+        Chat.send_message(room.id, sender_id, %{body: "original", custom: %{"k" => "secret"}})
+
+      {:ok, edited} = Chat.edit_message(message.id, sender_id, room.id, "second")
+
+      {:ok, %{data: events}} = Ledger.replay(room.id, recipient_id, 0)
+      [created, edit_event] = events
+      assert created.payload["body"] == nil
+      assert created.payload["custom"] == %{}
+      assert edit_event.payload["body"] == "second"
+
+      {:ok, _} = Chat.delete_message(message.id, sender_id, room.id, edited.revision, nil)
+
+      {:ok, %{data: events}} = Ledger.replay(room.id, recipient_id, 0)
+      assert length(events) == 3
+      assert Enum.all?(events, &(&1.payload["body"] == nil))
+      refute inspect(events) =~ "original"
+      refute inspect(events) =~ "second"
+      refute inspect(events) =~ "secret"
+    end
+
+    test "a hidden message is not replayed to the hider but is to others", context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+      {:ok, keep} = Chat.send_message(room.id, sender_id, %{body: "keep"})
+      {:ok, hidden} = Chat.send_message(room.id, sender_id, %{body: "hidden"})
+
+      assert {:ok, _} = Chat.hide_message(hidden.id, recipient_id, room.id)
+
+      {:ok, mine} = Ledger.replay(room.id, recipient_id, 0)
+      assert Enum.map(mine.data, & &1.message_id) == [keep.id]
+
+      {:ok, theirs} = Ledger.replay(room.id, sender_id, 0)
+      assert Enum.map(theirs.data, & &1.message_id) == [keep.id, hidden.id]
+    end
+  end
+
+  describe "delivery and migration support" do
+    test "publishes canonical and legacy events in order", context do
+      %{room: room, sender_id: sender_id} = context
+      :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(room.id))
+
+      assert {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "publish"})
+
+      assert_receive {"room.event",
+                      %{sequence: 1, type: "message.created", message_id: message_id}}
+
+      assert message_id == message.id
+      assert_receive {"message.new", %{id: ^message_id, sequence: 1, revision: 1}}
+
+      assert {:ok, 0} = Ledger.dispatch(room.id)
+      refute_receive {"room.event", %{message_id: ^message_id}}, 100
+      refute_receive {"message.new", %{id: ^message_id}}, 100
+
+      Repo.update_all(
+        from(event in RoomEvent, where: event.room_id == ^room.id),
+        set: [dispatched_at: nil]
+      )
+
+      assert {:ok, 1} = Ledger.dispatch(room.id)
+      assert_receive {"room.event", %{sequence: 1, message_id: ^message_id}}
+      assert_receive {"message.new", %{id: ^message_id}}
+    end
+
+    test "verification reports no violations after a send", context do
+      %{room: room, sender_id: sender_id} = context
+
+      {:ok, _message} = Chat.send_message(room.id, sender_id, %{body: "verified"})
+
+      assert :ok = Ledger.Verify.verify()
+    end
+  end
+end

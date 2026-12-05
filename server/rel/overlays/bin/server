@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+./narada eval "Narada.Release.migrate"
+PHX_SERVER=true exec ./narada start
