@@ -3,44 +3,53 @@ defmodule Narada.MessagePreviewTest do
 
   alias Narada.Chat
 
-  test "audio filename body becomes Voice message" do
-    assert Chat.message_preview(%{
-             type: "audio",
-             body: "voice_1710000000.m4a",
-             custom: %{"name" => "voice_1710000000.m4a"}
-           }) == "Voice message"
-  end
-
-  test "image filename body becomes Photo" do
-    assert Chat.message_preview(%{
-             type: "image",
-             body: "photo_1710000000.jpg",
-             custom: %{"name" => "photo_1710000000.jpg"}
-           }) == "Photo"
-  end
-
-  test "image real caption is kept" do
-    assert Chat.message_preview(%{
-             type: "image",
-             body: "look at this",
-             custom: %{"name" => "photo_1.jpg"}
-           }) == "look at this"
-  end
-
-  test "empty audio body uses Voice message" do
-    assert Chat.message_preview(%{type: "audio", body: "", custom: %{}}) == "Voice message"
-  end
-
-  test "plain text uses body" do
+  test "body text is the preview" do
     assert Chat.message_preview(%{type: "text", body: "hey there"}) == "hey there"
   end
 
-  test "file without caption shows document name" do
+  test "body text wins for every message type" do
+    for type <- ~w(text system custom attachment image file audio) do
+      assert Chat.message_preview(%{type: type, body: "look at this"}) == "look at this"
+    end
+  end
+
+  test "string keys are read too" do
+    assert Chat.message_preview(%{"type" => "text", "body" => "hello"}) == "hello"
+  end
+
+  test "body is trimmed and cut to 120 characters" do
+    assert Chat.message_preview(%{type: "text", body: "  padded \n"}) == "padded"
+
+    long = String.duplicate("a", 200)
+    assert Chat.message_preview(%{type: "text", body: long}) == String.duplicate("a", 120)
+  end
+
+  test "a blank body falls back to the type label" do
+    assert Chat.message_preview(%{type: "image", body: "  "}) == "Photo"
+    assert Chat.message_preview(%{type: "file", body: nil}) == "Document"
+    assert Chat.message_preview(%{type: "audio", body: ""}) == "Voice message"
+    assert Chat.message_preview(%{type: "attachment"}) == "Attachment"
+    assert Chat.message_preview(%{type: "custom", body: ""}) == "Message"
+    assert Chat.message_preview(%{type: "system", body: ""}) == "Message"
+  end
+
+  test "an unknown type falls back to Message" do
+    assert Chat.message_preview(%{type: "poll", body: ""}) == "Message"
+    assert Chat.message_preview(%{}) == "Message"
+  end
+
+  test "custom payload keys do not affect the preview" do
     assert Chat.message_preview(%{
-             type: "file",
-             body: "report.pdf",
-             custom: %{"name" => "report.pdf"}
-           }) == "report.pdf"
+             type: "custom",
+             body: "",
+             custom: %{"message_type" => "sticker", "type" => "gif", "address" => "1 Main St"}
+           }) == "Message"
+
+    assert Chat.message_preview(%{
+             type: "image",
+             body: "",
+             custom: %{"name" => "scan.jpg"}
+           }) == "Photo"
   end
 
   test "a system notice has no author in the inbox preview" do

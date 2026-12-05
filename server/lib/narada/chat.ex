@@ -2071,8 +2071,6 @@ defmodule Narada.Chat do
     end)
   end
 
-  @media_types ~w(image file audio)
-
   @doc """
   Who the inbox preview credits with a message. A `system` message is sent by the
   system user and credited to nobody in the inbox preview; other messages are credited to
@@ -2087,100 +2085,25 @@ defmodule Narada.Chat do
   end
 
   @doc """
-  Inbox / push preview for a message. Never falls back to raw type names like "custom".
-  Media types prefer type labels unless `body` is a real caption (not a filename).
+  Inbox / push preview for a message. A message with body text previews as that text
+  (trimmed, at most 120 characters). Otherwise the preview is a fixed label chosen only by
+  the message `type`.
   """
   def message_preview(msg) do
     type = Map.get(msg, :type) || Map.get(msg, "type")
     body = Map.get(msg, :body) || Map.get(msg, "body")
-    custom = Map.get(msg, :custom) || Map.get(msg, "custom") || %{}
     trimmed = if is_binary(body), do: String.trim(body), else: ""
 
-    cond do
-      type in @media_types and (trimmed == "" or media_filename_body?(trimmed, custom)) ->
-        type_preview(type, custom)
-
-      trimmed != "" ->
-        String.slice(trimmed, 0, 120)
-
-      true ->
-        type_preview(type, custom)
-    end
+    if trimmed == "",
+      do: type_preview(type),
+      else: String.slice(trimmed, 0, 120)
   end
 
-  # Upload filenames (voice_….m4a) must not leak into inbox/push previews.
-  defp media_filename_body?(body, custom) when is_binary(body) do
-    name = custom_str(custom, "name")
-
-    cond do
-      is_binary(name) and name != "" and body == name -> true
-      body in ~w(image audio file) -> true
-      Regex.match?(~r/^(voice_|photo_|camera_|IMG_)/i, body) -> true
-      Regex.match?(~r/\.(m4a|mp3|mp4|mov|jpg|jpeg|png|heic|webp|gif)$/i, body) -> true
-      true -> false
-    end
-  end
-
-  defp type_preview("image", custom) do
-    case custom_str(custom, "message_type") do
-      "sticker" -> "Sticker"
-      "gif" -> "GIF"
-      _ -> "Photo"
-    end
-  end
-
-  defp type_preview("file", custom) do
-    case custom_str(custom, "name") do
-      name when is_binary(name) and name != "" -> String.slice(name, 0, 120)
-      _ -> "Document"
-    end
-  end
-
-  defp type_preview("audio", _custom), do: "Voice message"
-
-  defp type_preview("custom", custom) do
-    kind =
-      custom_str(custom, "message_type") || custom_str(custom, "reference_type") ||
-        custom_str(custom, "type")
-
-    case kind do
-      "sticker" ->
-        "Sticker"
-
-      "gif" ->
-        "GIF"
-
-      "location" ->
-        case custom_str(custom, "address") do
-          addr when is_binary(addr) and addr != "" -> String.slice(addr, 0, 120)
-          _ -> "Location"
-        end
-
-      _ ->
-        "Message"
-    end
-  end
-
-  defp type_preview(_type, _custom), do: "Message"
-
-  defp custom_str(custom, key) when is_map(custom) do
-    case Map.get(custom, key) do
-      v when is_binary(v) ->
-        v
-
-      _ ->
-        try do
-          case Map.get(custom, String.to_existing_atom(key)) do
-            v when is_binary(v) -> v
-            _ -> nil
-          end
-        rescue
-          ArgumentError -> nil
-        end
-    end
-  end
-
-  defp custom_str(_, _), do: nil
+  defp type_preview("image"), do: "Photo"
+  defp type_preview("file"), do: "Document"
+  defp type_preview("audio"), do: "Voice message"
+  defp type_preview("attachment"), do: "Attachment"
+  defp type_preview(_type), do: "Message"
 
   defp recipient_allows_push?(recipient_id) do
     case Presence.fetch_intent(recipient_id) do
