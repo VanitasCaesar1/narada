@@ -112,7 +112,7 @@ Each goal names the stage that must meet it.
     | Push | off (push arrives in stage 2a and gets its own run) |
     | Server settings | `NARADA_ADMIN_TOKEN_MINT=true` in hs256 mode; the send limit raised for harness users |
 
-    **Targets are fixed.** The numbers above don't move with the baseline. Stage 0b is done when one full harness report is committed. A target that report misses is recorded at the measured number with a tracking issue, and performance fixes continue as ongoing work that gates nothing.
+    **Targets are fixed.** The numbers above don't move with the baseline. Stage 0b is done when Groups 5 to 9 are merged. The first full harness report (Group 6b) follows once the load machines exist (see Open Questions). A target that report misses is recorded at the measured number with a tracking issue, and performance fixes continue as ongoing work that gates nothing.
 7.  **[0b] Security bar:**
     *   a written threat model;
     *   the OWASP ASVS 4.0.3 level 2 checklist completed;
@@ -139,7 +139,7 @@ Each goal names the stage that must meet it.
 
 *   **NitroUI socket upstream.** Will upstream accept [margelo/nitro-ui#1253](https://github.com/margelo/nitro-ui/pull/1253) (WebSocket subprotocols) and #996 (close codes and reasons)? Until both merge, the client repository carries the patched `nitro-networking`.
 *   **NitroUI SQLite module.** Does a C++ SQLite module build and link in NitroUI's `nitro-core` environment on iOS and Android? Existing React Native SQLite modules were ruled out by reading their source, not by building them.
-*   **Load test machines.** Who provisions and pays for the two hourly machines (a 4 vCPU, 8 GB server and a load generator, in one region), and on which provider? A machine that runs other services can't be used, because a load test would disturb them.
+*   **Load test machines.** Who provisions and pays for the two hourly machines (a 4 vCPU, 8 GB server and a load generator, in one region), and on which provider? A machine that runs other services can't be used, because a load test would disturb them. None exist as of 2026-12-06, so Group 6b is deferred until they do. Until then the 50-user `bench` CI job is the only load measurement; it catches a broken load path but is not a baseline and is not compared with the Goal 6 targets.
 *   **When is v0.1.0 tagged?** Either before stage 0a merges, so feature levels 2 and up are recorded against a release, or with the SDK's first release. The README's status line changes when the tag is made.
 *   **Call ringing (stage 4).** Ringing a locked phone needs PushKit and CallKit on iOS and ConnectionService on Android. Whether Expo push can carry that is unverified; it may need a fourth push path.
 
@@ -585,7 +585,7 @@ All paths are from the repository root. `bench/` is a new top-level directory. I
 | 1, 2, 3, 4 | the previous 0a group | `@feature_level` rises 2, 3, 4 in order |
 | 5 | 1 | its send event reports the attachment count |
 | 6 | 3 | the `sync` scenario pages a snapshot |
-| 6b | 6 | needs the harness and the reference setup |
+| 6b | 6 | needs the harness and the reference setup; deferred until the machines exist |
 | 7 | 2 and 4 | classifies the hide route; sets level 5 after level 4 |
 | 8, 9 | nothing | independent |
 
@@ -787,7 +787,7 @@ Both events are emitted with `:telemetry.execute/3` (not `span`), on success and
 #### `bench/baseline/<run-date>-baseline.json` (Create)
 *   The first full `mixed` run on the reference setup, with `valid: true`.
 *   The pull request description lists each Goal 6 target with its measured value and "met" or "missed". The author opens one issue per missed target and links it there.
-*   This group waits on the open question about who provisions the machines; nothing else waits on it.
+*   This group waits on the open question about who provisions the machines; nothing else waits on it. It is deferred: no machines exist as of 2026-12-06. Stage 0b closes without it, and the baseline lands whenever the machines do.
 
 ### Group 7: Rate limits on every route and socket event (stage 0b, feature level 5)
 
@@ -916,10 +916,10 @@ Each fix for a missed Goal 6 target lands as its own pull request, with the harn
 *   **End to end**: the smoke compose stack, plus the 50-user `bench` CI job (Group 6).
 *   **Done for stage 0a**: Groups 1–4 merged; `GET /api/v1/server` reports `feature_level` 4 and `features`.
 *   **Done for stage 0b**:
-    *   Groups 5–9 and 6b merged;
-    *   the baseline report committed, with each missed Goal 6 target listed and an issue opened;
+    *   Groups 5–9 merged;
+    *   Group 6b's baseline report, with each missed Goal 6 target listed and an issue opened, follows once the load machines exist (see Open Questions); it doesn't hold stage 0b open;
     *   Goal 7's documents merged and the fuzz suite green;
     *   `feature_level` is 5.
-*   **Stage 2a needs**: Groups 5, 6, 6b and 7, and the threat model from Group 9.
+*   **Stage 2a needs**: Groups 5, 6 and 7, and the threat model from Group 9. Push delivery doesn't depend on the measured throughput, so it doesn't wait for the baseline.
 
 --------------------------------------------------------------------------------
