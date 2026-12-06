@@ -8,6 +8,6 @@ description = "Development and test literals: dev and test config, the test suit
 paths = [
   '''server/config/(dev|test)\.exs''',
   '''server/test/.*''',
-  '''server/compose(\.smoke)?\.yaml''',
+  '''server/compose(\.smoke|\.bench)?\.yaml''',
   '''server/scripts/smoke\.sh''',
 ]

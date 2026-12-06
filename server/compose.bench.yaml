@@ -1,0 +1,43 @@
+# Adds the load harness to the smoke stack. Run it from server/:
+#   docker compose -f compose.yaml -f compose.smoke.yaml -f compose.bench.yaml run --rm bench
+#
+# It turns on what the harness needs on the server: the send limit raised far above the
+# harness's per-user rate and the bench_metrics log. Hs256 mode and token minting are already on
+# in compose.yaml. The defaults below are the small run of the CI `bench` job: 50 users, 10
+# sends per second for 60 seconds, with one first sync of a 200-room account. `--strict` makes
+# the run fail on any error or undelivered message. The report goes to ./bench-report.
+services:
+  narada:
+    environment:
+      NARADA_RATE_LIMIT_SEND: "10000"
+      NARADA_BENCH_METRICS: "true"
+
+  bench:
+    build:
+      context: ../bench
+    depends_on:
+      narada:
+        condition: service_healthy
+    environment:
+      # The plaintext of the key whose sha256 is in compose.yaml (the smoke stack's admin key).
+      BENCH_ADMIN_KEY: ab27f13eb30ca9d3557c6385a8e8e543a12b2d5712a5ffca1f9a2f241860c5eb
+    volumes:
+      - ./bench-report:/report
+    command:
+      - mix
+      - bench.run
+      - --scenario
+      - mixed
+      - --users
+      - "50"
+      - --rate
+      - "10"
+      - --duration
+      - "60"
+      - --sync-rooms
+      - "200"
+      - --url
+      - http://narada:4000
+      - --report
+      - /report/report.json
+      - --strict
