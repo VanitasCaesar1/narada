@@ -147,15 +147,18 @@ const createSocketTicket = async () => {
   return (await response.json()).data;
 };
 
-const ticket = await createSocketTicket();
-const socket = new Socket(ticket.socket_url, {
+let current = await createSocketTicket();
+const socket = new Socket(current.socket_url, {
   vsn: "2.0.0",
-  // Called on every connect and reconnect: always a fresh ticket.
-  authToken: async () => (await createSocketTicket()).ticket,
+  // Called on every connect, so it must return the ticket string, not a Promise.
+  authToken: () => current.ticket,
+  reconnectAfterMs: (tries) => [1000, 2000, 5000][tries - 1] ?? 10000,
 });
+// A ticket is valid for 60 s and reusable in that time: fetch a fresh one whenever the socket closes.
+socket.onClose(() => { createSocketTicket().then((next) => { current = next; }); });
 socket.connect();
 
-const inbox = socket.channel(`inbox:${ticket.user_id}`);
+const inbox = socket.channel(`inbox:${current.user_id}`);
 inbox.on("inbox.updated", ({ reason, room }) => console.log(reason, room.id, room.unread_count));
 inbox.on("inbox.removed", ({ id, reason }) => console.log("removed", id, reason));
 inbox.join().receive("error", (error) => console.error(error.code));

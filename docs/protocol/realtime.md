@@ -54,16 +54,21 @@ JWT, so it fails with `unauthorized` when the JWT has expired and with `account_
 **Passing the ticket.** Send it in the `Sec-WebSocket-Protocol` header as two protocols:
 `phoenix` and `base64url.bearer.phx.<base64url(ticket)>`, where `base64url` is the URL-safe
 alphabet without padding. phoenix.js does this when you pass the ticket as `authToken` (a
-function works too, which is the right choice for reconnects: it runs on every connect).
-Do not put the ticket in the URL.
+function works too, which is the right choice for reconnects: it runs on every connect, so it
+must return the ticket string, not a Promise). Do not put the ticket in the URL.
 
 ```js
 import { Socket } from "phoenix";
 
-const socket = new Socket(ticket.socket_url, {
+let current = await createSocketTicket();
+const socket = new Socket(current.socket_url, {
   vsn: "2.0.0",
-  authToken: async () => (await createSocketTicket()).ticket,
+  // Called on every connect, so it must return the ticket string, not a Promise.
+  authToken: () => current.ticket,
+  reconnectAfterMs: (tries) => [1000, 2000, 5000][tries - 1] ?? 10000,
 });
+// A ticket is valid for 60 s and reusable in that time: fetch a fresh one whenever the socket closes.
+socket.onClose(() => { createSocketTicket().then((next) => { current = next; }); });
 socket.connect();
 ```
 
