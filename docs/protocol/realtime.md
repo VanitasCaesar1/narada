@@ -178,8 +178,8 @@ Which operations are on which transport:
 
 | Transport | Operations |
 |---|---|
-| HTTP and socket | send, edit, delete, reaction set, mark read |
-| Socket only | `message:hide`, `receipt:delivered`, `typing`, presence `query`, `intent:set`, `activity:set` |
+| HTTP and socket | send, edit, delete, hide a message, reaction set, mark read |
+| Socket only | `receipt:delivered`, `typing`, presence `query`, `intent:set`, `activity:set` |
 | HTTP only | hide a room, mute and archive, history, event replay, sync, search, uploads and attachments, devices, reports, user lookup, server info |
 
 **Typing.** Send `{"typing": true}` when the user starts typing and again every few seconds
@@ -217,7 +217,7 @@ receive a live event twice or out of order. Apply this rule:
    page, the cursor becomes `next_after_sequence`, and buffered live events at or below it are
    dropped.
 3. An event whose `type` the client does not know still advances the cursor.
-4. Live events include events for messages the caller has hidden with `message:hide`; replay
+4. Live events include events for messages the caller has hidden with `message:hide` or `POST /rooms/{room_id}/messages/{message_id}/hide`; replay
    can leave them out. Filter live events by your own set of hidden messages. A sequence that
    replay skips is not promised to stay absent.
 5. After a join, if the reply's `high_water_sequence` is above the cursor, replay from the
@@ -264,7 +264,8 @@ any later `inbox.updated` for that room whose `version` is not greater than the 
 1. Join `inbox:<user_id>`.
 2. Call `GET /api/v1/sync`. The first call has no cursor and returns the current rooms with
    `full_resync: true`. Call it again with `next_cursor` while `has_more` is true.
-3. Apply `data.rooms` as replacements and `data.removals` as removals (with tombstones). After
+3. Apply `data.rooms` as replacements and `data.removals` as removals (with tombstones). Remove
+   each message listed in `data.message_hides` from the cache. After
    the last page of a full resync, drop stored rooms that the snapshot did not list.
 4. Keep `next_cursor` for the next sync.
 5. For every open room, replay its events from the cursor.
@@ -276,6 +277,10 @@ user. Start again at step 2 without a cursor. An array-valued `cursor` is `inval
 `removals[].reason` is `left` or `hidden`, an open enum like the event's. A hidden room is not
 in the snapshot; a room hidden since the cursor is in `removals`, never in `rooms`. A new
 non-silent message shows a hidden room again.
+
+`message_hides` is `[{room_id, message_id}]` in sync order: the messages the caller hid since the
+cursor, from any device. A message hidden twice appears once, because a repeated hide adds no
+entry. The room of each entry is also in `rooms`. A snapshot has `message_hides: []`.
 
 ## Room event types
 

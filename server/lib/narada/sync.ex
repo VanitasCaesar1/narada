@@ -76,7 +76,7 @@ defmodule Narada.Sync do
 
       events = Enum.take(rows, limit)
       next_sequence = if events == [], do: sequence, else: List.last(events).sequence
-      {changed_ids, removals} = changed_rooms(events)
+      {changed_ids, removals, message_hides} = changed_rooms(events)
       {rooms, hidden} = room_heads(user_id, version, changed_ids)
       sequences = newest_sequences(events)
 
@@ -85,6 +85,7 @@ defmodule Narada.Sync do
          full_resync: false,
          rooms: rooms,
          removals: removals ++ hidden_removals(hidden, sequences),
+         message_hides: message_hides,
          next_cursor: encode_cursor(user_id, next_sequence),
          has_more: length(rows) > limit
        }}
@@ -113,6 +114,7 @@ defmodule Narada.Sync do
        full_resync: true,
        rooms: rooms,
        removals: [],
+       message_hides: [],
        next_cursor: encode_cursor(user_id, state.high_water_sequence),
        has_more: false
      }}
@@ -232,25 +234,36 @@ defmodule Narada.Sync do
 
   # The newest entry of each room decides. A `membership.left` or `room.hidden` entry is a
   # removal and its type names the reason; any other entry marks the room as changed.
-  # Returns `{changed_room_ids, removals}` with `removals` as `[%{id:, reason:, version:}]`;
-  # `version` is the sequence of the entry that decided.
+  # Returns `{changed_room_ids, removals, message_hides}` with `removals` as
+  # `[%{id:, reason:, version:}]`; `version` is the sequence of the entry that decided.
+  # `message_hides` is `[%{room_id:, message_id:}]` for each `message.hidden` entry, in sync
+  # order; the room still counts as changed.
   @doc false
   def changed_rooms(events) do
-    events
-    |> Enum.reduce(%{}, fn event, rooms ->
-      if event.room_id,
-        do: Map.put(rooms, event.room_id, {removal_reason(event.type), event.sequence}),
-        else: rooms
-    end)
-    |> Enum.sort()
-    |> Enum.reduce({[], []}, fn
-      {room_id, {nil, _sequence}}, {changed, removals} ->
-        {[room_id | changed], removals}
+    {changed, removals} =
+      events
+      |> Enum.reduce(%{}, fn event, rooms ->
+        if event.room_id,
+          do: Map.put(rooms, event.room_id, {removal_reason(event.type), event.sequence}),
+          else: rooms
+      end)
+      |> Enum.sort()
+      |> Enum.reduce({[], []}, fn
+        {room_id, {nil, _sequence}}, {changed, removals} ->
+          {[room_id | changed], removals}
 
-      {room_id, {reason, sequence}}, {changed, removals} ->
-        {changed, [%{id: room_id, reason: reason, version: sequence} | removals]}
-    end)
-    |> then(fn {changed, removals} -> {Enum.reverse(changed), Enum.reverse(removals)} end)
+        {room_id, {reason, sequence}}, {changed, removals} ->
+          {changed, [%{id: room_id, reason: reason, version: sequence} | removals]}
+      end)
+
+    {Enum.reverse(changed), Enum.reverse(removals), message_hides(events)}
+  end
+
+  defp message_hides(events) do
+    for %{type: "message.hidden", room_id: room_id, payload: %{"message_id" => message_id}} <-
+          events,
+        room_id != nil,
+        do: %{room_id: room_id, message_id: message_id}
   end
 
   defp removal_reason("membership.left"), do: "left"

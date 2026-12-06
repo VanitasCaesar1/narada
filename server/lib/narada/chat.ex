@@ -1452,36 +1452,51 @@ defmodule Narada.Chat do
 
   def hide_message(message_id, user_id, expected_room_id) do
     with {:ok, message, room} <- mutation_context(message_id, user_id, expected_room_id) do
-      %MessageHide{}
-      |> then(fn hide ->
-        Repo.transaction(fn ->
-          locked = Repo.one!(from r in Room, where: r.id == ^room.id, lock: "FOR UPDATE")
+      Repo.transaction(fn ->
+        locked = Repo.one!(from r in Room, where: r.id == ^room.id, lock: "FOR UPDATE")
 
-          case authorize_locked(Repo, locked, user_id, :hide_message) do
-            :ok -> :ok
-            {:error, reason} -> Repo.rollback(reason)
-          end
+        case authorize_locked(Repo, locked, user_id, :hide_message) do
+          :ok -> :ok
+          {:error, reason} -> Repo.rollback(reason)
+        end
 
-          case hideable?(Repo.get!(Message, message_id)) do
-            :ok -> :ok
-            {:error, reason} -> Repo.rollback(reason)
-          end
+        case hideable?(Repo.get!(Message, message_id)) do
+          :ok -> :ok
+          {:error, reason} -> Repo.rollback(reason)
+        end
 
-          result =
-            hide
-            |> MessageHide.changeset(%{message_id: message_id, user_id: user_id})
-            |> Repo.insert!(on_conflict: :nothing)
+        now = DateTime.utc_now()
 
+        {inserted, _} =
+          Repo.insert_all(
+            MessageHide,
+            [
+              %{
+                id: Ecto.UUID.generate(),
+                message_id: message_id,
+                user_id: user_id,
+                inserted_at: now,
+                updated_at: now
+              }
+            ],
+            on_conflict: :nothing,
+            conflict_target: [:message_id, :user_id]
+          )
+
+        # A repeated hide changes nothing: no sync entry and no inbox event.
+        if inserted == 1 do
           {:ok, _} =
             Sync.append(Repo, user_id, room.id, "message.hidden", %{"message_id" => message_id})
+        end
 
-          result
-        end)
+        inserted == 1
       end)
       |> case do
-        {:ok, hide} ->
-          broadcast_inbox_update(user_id, message.room_id, "message.hidden", message_id)
-          {:ok, hide}
+        {:ok, newly_hidden?} ->
+          if newly_hidden?,
+            do: broadcast_inbox_update(user_id, message.room_id, "message.hidden", message_id)
+
+          {:ok, %MessageHide{message_id: message_id, user_id: user_id}}
 
         {:error, _} = err ->
           err

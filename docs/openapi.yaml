@@ -980,6 +980,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /rooms/{room_id}/messages/{message_id}/hide:
+    post:
+      operationId: hideMessage
+      tags:
+      - Messages
+      summary: Hide a message from the caller's own view
+      description: Hides the message for the caller only; other members still see it. It has the same effect and the same errors as the `message:hide` socket event. Repeating the request is safe and returns `204` again. The first hide adds a `message.hidden` entry to the caller's sync stream, so other devices learn of it through `message_hides` in `GET /sync`; a repeated hide adds nothing.
+      parameters:
+      - $ref: '#/components/parameters/RoomId'
+      - $ref: '#/components/parameters/MessageId'
+      responses:
+        '204':
+          description: The message is hidden for the caller.
+        '401':
+          description: 'Errors: `unauthorized`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 'Errors: `not_permitted`, `account_suspended`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'Errors: `room_not_found`, `message_not_found`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: 'Errors: `message_deleted`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 'Errors: `auth_unavailable`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /rooms/{room_id}/messages/{message_id}/reaction:
     put:
       operationId: setMessageReaction
@@ -2727,7 +2770,7 @@ components:
       properties:
         data:
           type: object
-          required: [rooms, removals]
+          required: [rooms, removals, message_hides]
           properties:
             rooms:
               type: array
@@ -2737,6 +2780,19 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Removal'
+            message_hides:
+              type: array
+              description: "Messages the caller hid since the cursor, in sync order, one entry per hide. A client removes each message from its cache. The room of each entry is also reported as changed. A snapshot page (`full_resync: true`) has an empty list, because history reads already leave hidden messages out."
+              items:
+                type: object
+                required: [room_id, message_id]
+                properties:
+                  room_id:
+                    type: string
+                    format: uuid
+                  message_id:
+                    type: string
+                    format: uuid
         full_resync:
           type: boolean
         next_cursor:
