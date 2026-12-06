@@ -328,8 +328,11 @@ defmodule Narada.Auth do
     end
   end
 
+  # A NUL is refused too: PostgreSQL cannot store it in the `users.subject` column.
   defp valid_subject?(sub),
-    do: is_binary(sub) and byte_size(sub) in 1..@max_subject_bytes
+    do:
+      is_binary(sub) and byte_size(sub) in 1..@max_subject_bytes and
+        NaradaWeb.Params.nul_free?(sub)
 
   defp valid_time?(nil, _fun), do: true
   defp valid_time?(value, fun) when is_number(value), do: fun.(value)

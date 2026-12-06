@@ -12,6 +12,7 @@ defmodule Narada.Accounts do
 
   alias Narada.{Auth, Devices, Repo}
   alias Narada.Accounts.User
+  alias NaradaWeb.Params
 
   @system_user_id "00000000-0000-0000-0000-000000000001"
   @max_name_length 100
@@ -30,22 +31,30 @@ defmodule Narada.Accounts do
 
   @doc """
   Finds the user of a subject under the deployment's issuer, creating the row
-  when there is none. The subject must be 1 to 255 bytes.
+  when there is none. The subject must be 1 to 255 bytes without a NUL character.
   """
-  def ensure_user(subject) when is_binary(subject) and byte_size(subject) in 1..255 do
-    issuer = Auth.user_issuer()
+  def ensure_user(subject) do
+    if storable_subject?(subject) do
+      issuer = Auth.user_issuer()
 
-    case Repo.get_by(User, issuer: issuer, subject: subject) do
-      nil -> {:ok, insert_user(issuer, subject, nil, nil)}
-      user -> {:ok, user}
+      case Repo.get_by(User, issuer: issuer, subject: subject) do
+        nil -> {:ok, insert_user(issuer, subject, nil, nil)}
+        user -> {:ok, user}
+      end
+    else
+      subject_error()
     end
   end
 
-  def ensure_user(_subject) do
+  # 1 to 255 bytes and no NUL, which PostgreSQL cannot store in a `text` column.
+  defp storable_subject?(subject),
+    do: is_binary(subject) and byte_size(subject) in 1..255 and Params.nul_free?(subject)
+
+  defp subject_error do
     {:error,
      {%{}, %{subject: :string}}
      |> Ecto.Changeset.change()
-     |> Ecto.Changeset.add_error(:subject, "must be 1 to 255 bytes")}
+     |> Ecto.Changeset.add_error(:subject, "must be 1 to 255 bytes without a NUL character")}
   end
 
   @doc "The users of `subjects` under the deployment's issuer, as a map from subject to user."
@@ -89,9 +98,11 @@ defmodule Narada.Accounts do
 
   @doc "Finds the user of a subject under the deployment's issuer, without creating one."
   def find_by_subject(subject) when is_binary(subject) do
-    case Repo.get_by(User, issuer: Auth.user_issuer(), subject: subject) do
-      nil -> {:error, :user_not_found}
-      user -> {:ok, user}
+    with true <- Params.nul_free?(subject),
+         %User{} = user <- Repo.get_by(User, issuer: Auth.user_issuer(), subject: subject) do
+      {:ok, user}
+    else
+      _ -> {:error, :user_not_found}
     end
   end
 

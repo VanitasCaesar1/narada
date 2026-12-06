@@ -11,6 +11,7 @@ defmodule Narada.ParamsFuzzTest do
     * `Chat.parse_upsert/2`: `Chat.upsert_room_by_key/2`
     * `Admin.TokenController.validate/1`: `POST /admin/v1/tokens`
     * `Admin.MessageController.validate/1`: `POST /admin/v1/rooms/:room_id/messages`
+    * the `:subject` of the admin user and member routes
 
   Over HTTP the property is the status and the error object: 2xx, or a catalogued code that is
   not `internal`. `ConnTest` re-raises anything the endpoint raises, so a crash fails the test.
@@ -337,6 +338,26 @@ defmodule Narada.ParamsFuzzTest do
               max_runs: Fuzz.runs()
             ) do
         conn |> post("/admin/v1/rooms/#{room.id}/messages", body) |> assert_response()
+      end
+    end
+  end
+
+  describe "a subject in the path of the admin routes" do
+    property "is accepted or answered with a catalogued error, NUL included", %{conn: conn} do
+      room = group_room_fixture(Ecto.UUID.generate(), [Ecto.UUID.generate()])
+      conn = put_req_header(conn, "authorization", "Bearer test-admin-key")
+
+      check all(
+              subject <- Fuzz.text(valid: true),
+              max_runs: Fuzz.runs()
+            ) do
+        # The prefix keeps the segment non-empty so the route matches.
+        encoded = URI.encode("s" <> subject, &URI.char_unreserved?/1)
+
+        conn |> post("/admin/v1/users/#{encoded}/suspend") |> assert_response()
+        conn |> post("/admin/v1/users/#{encoded}/unsuspend") |> assert_response()
+        conn |> put("/admin/v1/rooms/#{room.id}/members/#{encoded}", %{}) |> assert_response()
+        conn |> delete("/admin/v1/rooms/#{room.id}/members/#{encoded}") |> assert_response()
       end
     end
   end
