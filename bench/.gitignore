@@ -1,0 +1,5 @@
+/_build/
+/deps/
+/bench-report/
+*.report.json
+erl_crash.dump

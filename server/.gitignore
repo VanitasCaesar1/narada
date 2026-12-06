@@ -30,3 +30,4 @@ narada-*.tar
 .env.*
 !.env.example
 
+/bench-report/

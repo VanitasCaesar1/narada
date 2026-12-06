@@ -159,6 +159,71 @@ jobs:
         if: always()
         run: docker compose -f compose.yaml -f compose.smoke.yaml down -v
 
+  bench-unit:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: bench
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.18.4"
+          otp-version: "27.3"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            bench/deps
+            bench/_build
+          key: mix-bench-${{ runner.os }}-${{ hashFiles('bench/mix.lock') }}
+          restore-keys: mix-bench-${{ runner.os }}-
+      - run: mix deps.get --check-locked
+      - run: mix compile --warnings-as-errors
+      - run: mix format --check-formatted
+      - run: mix test
+      - name: Lint the server stats script
+        run: shellcheck scripts/server-stats.sh
+
+  # A small load run against the smoke stack: 50 users, 10 sends per second for 60 seconds. The
+  # full-size run needs the reference machines (see bench/README.md); this one catches a harness
+  # or server change that breaks the load path.
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: server
+    env:
+      COMPOSE: docker compose -f compose.yaml -f compose.smoke.yaml -f compose.bench.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the images
+        run: $COMPOSE build narada bench
+      - name: Start the server
+        run: $COMPOSE up -d narada
+      - name: Run the harness
+        run: |
+          mkdir -p bench-report
+          chmod 777 bench-report
+          $COMPOSE run --rm -T bench
+      - name: Check the report
+        run: |
+          jq . bench-report/report.json
+          jq -e '(.errors | length) == 0 and .undelivered == 0' bench-report/report.json
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-report
+          path: server/bench-report/report.json
+          if-no-files-found: ignore
+      - name: Show the logs on failure
+        if: failure()
+        run: $COMPOSE logs --no-color --tail=200
+      - name: Tear down
+        if: always()
+        run: $COMPOSE down -v
+
   docs:
     runs-on: ubuntu-24.04
     steps:
