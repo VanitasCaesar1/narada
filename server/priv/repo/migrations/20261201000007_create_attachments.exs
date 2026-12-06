@@ -26,9 +26,7 @@ defmodule Narada.Repo.Migrations.CreateAttachments do
     create index(:upload_sessions, [:state, :expires_at])
     create index(:upload_sessions, [:room_id, :user_id])
 
-    create constraint(:upload_sessions, :upload_sessions_size,
-             check: "size_bytes > 0 AND size_bytes <= 26214400"
-           )
+    create constraint(:upload_sessions, :upload_sessions_size, check: "size_bytes > 0")
 
     create constraint(:upload_sessions, :upload_sessions_checksum,
              check: "checksum_sha256 ~ '^[0-9a-f]{64}$'"
@@ -68,9 +66,7 @@ defmodule Narada.Repo.Migrations.CreateAttachments do
     create index(:attachments, [:room_id, :deleted_at])
     create index(:attachments, [:deletion_state, :deletion_requested_at])
 
-    create constraint(:attachments, :attachments_size,
-             check: "size_bytes > 0 AND size_bytes <= 26214400"
-           )
+    create constraint(:attachments, :attachments_size, check: "size_bytes > 0")
 
     create constraint(:attachments, :attachments_checksum,
              check: "checksum_sha256 ~ '^[0-9a-f]{64}$'"

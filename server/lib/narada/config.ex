@@ -25,6 +25,81 @@ defmodule Narada.Config do
     end
   end
 
+  @max_upload_bytes 5_368_709_120
+  @max_rate_limit 10_000
+
+  @doc """
+  Parses `NARADA_UPLOAD_MAX_BYTES`: an integer from 1 to #{@max_upload_bytes} (the largest
+  single presigned PUT). Unset or empty gives `nil` (the default). Anything else raises.
+  """
+  def upload_max_bytes!(value) when value in [nil, ""], do: nil
+
+  def upload_max_bytes!(value) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {bytes, ""} when bytes in 1..@max_upload_bytes ->
+        bytes
+
+      _ ->
+        raise "NARADA_UPLOAD_MAX_BYTES must be an integer from 1 to #{@max_upload_bytes}, got: #{inspect(value)}"
+    end
+  end
+
+  @doc """
+  Parses `NARADA_UPLOAD_ALLOWED_TYPES`: `*` alone (any type, as `["*"]`), or comma-separated
+  `type/subtype` values, trimmed and lower-cased, without wildcards or parameters. Unset or
+  empty gives `nil` (the built-in list). Anything else raises.
+  """
+  def upload_allowed_types!(value) when value in [nil, ""], do: nil
+
+  def upload_allowed_types!(value) when is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        nil
+
+      "*" ->
+        ["*"]
+
+      trimmed ->
+        types =
+          trimmed
+          |> String.split(",")
+          |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+          |> Enum.reject(&(&1 == ""))
+          |> Enum.uniq()
+
+        if types != [] and Enum.all?(types, &Narada.Media.valid_content_type?/1),
+          do: types,
+          else:
+            raise(
+              "NARADA_UPLOAD_ALLOWED_TYPES must be * or comma-separated type/subtype values " <>
+                "without wildcards or parameters, got: #{inspect(value)}"
+            )
+    end
+  end
+
+  @doc """
+  Parses `NARADA_RATE_LIMIT_<ACTION>` for `action` (`:send`, `:reaction`, `:upload` or
+  `:typing`): requests per minute, an integer from 0 to #{@max_rate_limit}, where `0` turns
+  the limit off. Unset or empty gives `nil` (the default). Anything else raises.
+  """
+  def rate_limit!(action, value) when action in [:send, :reaction, :upload, :typing] do
+    name = "NARADA_RATE_LIMIT_" <> (action |> Atom.to_string() |> String.upcase())
+
+    case value do
+      v when v in [nil, ""] ->
+        nil
+
+      v when is_binary(v) ->
+        case Integer.parse(String.trim(v)) do
+          {limit, ""} when limit in 0..@max_rate_limit ->
+            limit
+
+          _ ->
+            raise "#{name} must be an integer from 0 to #{@max_rate_limit}, got: #{inspect(v)}"
+        end
+    end
+  end
+
   @doc """
   Parses `NARADA_ADMIN_API_KEYS`: `<id>:<sha256hex>[,<id>:<sha256hex>...]`.
 

@@ -18,7 +18,7 @@ defmodule Narada.Presence do
   @events_topic "internal:presence:events"
   @intents ~w(online idle dnd offline)
   @activities ~w(active idle)
-  @max_query 80
+  @max_query Narada.Limits.presence_query_max_user_ids()
 
   def device_topic, do: @device_topic
   def events_topic, do: @events_topic

@@ -1,6 +1,6 @@
 defmodule NaradaWeb.UserSocket do
   # Clients join the rooms on screen only; `inbox:` covers the rest.
-  @max_channels_per_transport 100
+  @max_channels_per_transport Narada.Limits.socket_max_channels()
 
   use Phoenix.Socket, max_channels_per_transport: @max_channels_per_transport
 

@@ -62,7 +62,7 @@ defmodule Narada.Attachments.Attachment do
       :checksum_sha256,
       :retention_policy
     ])
-    |> validate_number(:size_bytes, greater_than: 0, less_than_or_equal_to: 25 * 1024 * 1024)
+    |> validate_number(:size_bytes, greater_than: 0)
     |> validate_number(:deletion_attempts, greater_than_or_equal_to: 0)
     |> validate_inclusion(:deletion_state, ~w(active deletion_pending deleted))
     |> validate_format(:checksum_sha256, ~r/^[0-9a-f]{64}$/)

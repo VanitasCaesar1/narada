@@ -1,13 +1,9 @@
 defmodule Narada.Media do
   @moduledoc "Attachment key prefix, retention and MIME/size validation for uploads."
 
-  @max_bytes 25 * 1024 * 1024
-  @allowed_mimes ~w(
-    image/jpeg image/png image/webp image/gif
-    application/pdf
-    audio/mp4 audio/mpeg audio/aac audio/m4a audio/webm
-    video/mp4
-  )
+  alias Narada.Limits
+
+  @content_type ~r/^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/
 
   @prefix "attachments/"
 
@@ -36,14 +32,32 @@ defmodule Narada.Media do
 
   defp retention_days, do: Application.get_env(:narada, :attachment_retention_days)
 
+  @doc """
+  Whether `value` is a plain `type/subtype` in lower case, with no wildcard and no parameters.
+  """
+  @spec valid_content_type?(term()) :: boolean()
+  def valid_content_type?(value), do: is_binary(value) and Regex.match?(@content_type, value)
+
+  @doc """
+  Checks a declared upload against the configured limits: the content type (it must be
+  well formed, and on the allowed list unless any type is allowed), then the size.
+  """
   def validate_upload(content_type, size_bytes) do
+    max = Limits.upload_max_bytes()
+
     cond do
-      content_type not in @allowed_mimes -> {:error, :file_type_not_allowed}
+      not type_allowed?(content_type) -> {:error, :file_type_not_allowed}
       not is_integer(size_bytes) or size_bytes <= 0 -> {:error, :invalid_size}
-      size_bytes > @max_bytes -> {:error, {:file_too_large, @max_bytes}}
+      size_bytes > max -> {:error, {:file_too_large, max}}
       true -> :ok
     end
   end
 
-  def allowed_mimes, do: @allowed_mimes
+  defp type_allowed?(content_type) do
+    valid_content_type?(content_type) and
+      case Limits.upload_allowed_types() do
+        ["*"] -> true
+        allowed -> content_type in allowed
+      end
+  end
 end

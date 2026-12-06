@@ -38,4 +38,25 @@ defmodule Narada.RateLimitTest do
     assert RateLimit.retry_after(-60_001) == 1
     assert RateLimit.retry_after() in 1..60
   end
+
+  describe "operator limits" do
+    alias Narada.TestEnv
+
+    test "a lowered limit applies" do
+      TestEnv.put(Narada.RateLimit, limits: %{send: 2})
+      user = "lowered-#{System.unique_integer([:positive])}"
+
+      assert [:ok, :ok, {:error, :rate_limited}] =
+               for(_ <- 1..3, do: RateLimit.check(user, :send))
+
+      # Actions without a setting keep their defaults.
+      assert Narada.Limits.rate_limit(:reaction) == 60
+    end
+
+    test "a limit of 0 never limits" do
+      TestEnv.put(Narada.RateLimit, limits: %{send: 0})
+      user = "off-#{System.unique_integer([:positive])}"
+      assert Enum.all?(1..200, fn _ -> RateLimit.check(user, :send) == :ok end)
+    end
+  end
 end

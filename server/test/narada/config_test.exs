@@ -256,4 +256,84 @@ defmodule Narada.ConfigTest do
       end
     end
   end
+
+  describe "upload_max_bytes!/1" do
+    test "unset or empty gives nil" do
+      assert Config.upload_max_bytes!(nil) == nil
+      assert Config.upload_max_bytes!("") == nil
+    end
+
+    test "an integer from 1 to 5 GiB" do
+      assert Config.upload_max_bytes!("1") == 1
+      assert Config.upload_max_bytes!(" 104857600 ") == 104_857_600
+      assert Config.upload_max_bytes!("5368709120") == 5_368_709_120
+    end
+
+    test "anything else raises, naming the variable" do
+      for bad <- ["0", "-1", "abc", "1.5", "5368709121", "25MB"] do
+        assert_raise RuntimeError, ~r/NARADA_UPLOAD_MAX_BYTES/, fn ->
+          Config.upload_max_bytes!(bad)
+        end
+      end
+    end
+  end
+
+  describe "upload_allowed_types!/1" do
+    test "unset or empty gives nil" do
+      assert Config.upload_allowed_types!(nil) == nil
+      assert Config.upload_allowed_types!("") == nil
+      assert Config.upload_allowed_types!("  ") == nil
+    end
+
+    test "* alone allows any type" do
+      assert Config.upload_allowed_types!("*") == ["*"]
+      assert Config.upload_allowed_types!(" * ") == ["*"]
+    end
+
+    test "a list is trimmed, lower-cased and deduplicated" do
+      assert Config.upload_allowed_types!("image/PNG, application/pdf ,image/png") ==
+               ["image/png", "application/pdf"]
+    end
+
+    test "wildcards, parameters, bare words and a mixed * raise" do
+      for bad <- [
+            "image/*",
+            "*/*",
+            "text/plain; charset=utf-8",
+            "png",
+            "*,image/png",
+            ",",
+            "a/b/c"
+          ] do
+        assert_raise RuntimeError, ~r/NARADA_UPLOAD_ALLOWED_TYPES/, fn ->
+          Config.upload_allowed_types!(bad)
+        end
+      end
+    end
+  end
+
+  describe "rate_limit!/2" do
+    test "unset or empty gives nil" do
+      assert Config.rate_limit!(:send, nil) == nil
+      assert Config.rate_limit!(:typing, "") == nil
+    end
+
+    test "an integer from 0 to 10000, where 0 is off" do
+      assert Config.rate_limit!(:send, "0") == 0
+      assert Config.rate_limit!(:reaction, "120") == 120
+      assert Config.rate_limit!(:upload, "10000") == 10_000
+    end
+
+    test "anything else raises, naming the variable of that action" do
+      for {action, name} <- [
+            send: "NARADA_RATE_LIMIT_SEND",
+            reaction: "NARADA_RATE_LIMIT_REACTION",
+            upload: "NARADA_RATE_LIMIT_UPLOAD",
+            typing: "NARADA_RATE_LIMIT_TYPING"
+          ],
+          bad <- ["-1", "10001", "abc", "1.5"] do
+        assert_raise RuntimeError, ~r/#{name}/, fn -> Config.rate_limit!(action, bad) end
+      end
+    end
+  end
 end

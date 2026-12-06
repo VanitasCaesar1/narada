@@ -8,6 +8,9 @@ defmodule NaradaWeb.Endpoint do
     same_site: "Lax"
   ]
 
+  @max_frame_bytes Narada.Limits.socket_max_frame_bytes()
+  @http_body_max_bytes Narada.Limits.http_body_max_bytes()
+
   plug NaradaWeb.Plugs.ForceSSL
 
   socket "/socket", NaradaWeb.UserSocket,
@@ -15,7 +18,7 @@ defmodule NaradaWeb.Endpoint do
     longpoll: false,
     websocket: [
       serializer: [{Phoenix.Socket.V2.JSONSerializer, "~> 2.0.0"}],
-      max_frame_size: 262_144
+      max_frame_size: @max_frame_bytes
     ]
 
   plug NaradaWeb.CORS
@@ -26,7 +29,7 @@ defmodule NaradaWeb.Endpoint do
   # `Plug.Parsers.UnsupportedMediaTypeError` (415), and a larger body 413.
   plug Plug.Parsers,
     parsers: [:json],
-    length: 1_000_000,
+    length: @http_body_max_bytes,
     json_decoder: Phoenix.json_library()
 
   plug Plug.Head

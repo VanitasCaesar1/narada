@@ -370,4 +370,42 @@ defmodule Narada.AttachmentsTest do
       Application.put_env(:narada, Narada.Storage, previous)
     end
   end
+
+  describe "operator upload settings" do
+    alias Narada.TestEnv
+
+    setup do
+      owner_id = Ecto.UUID.generate()
+      %{owner_id: owner_id, room: direct_room_fixture(owner_id, Ecto.UUID.generate())}
+    end
+
+    test "a raised cap accepts a 26 MiB session and attachment and refuses 200 MiB", %{
+      owner_id: owner_id,
+      room: room
+    } do
+      TestEnv.put(:uploads, max_bytes: 104_857_600)
+      body = :binary.copy("z", 26 * 1024 * 1024)
+      allocation = verified_upload!(room.id, owner_id, body: body)
+      assert Repo.get!(UploadSession, allocation.id).size_bytes == 26 * 1024 * 1024
+
+      {:ok, message} = Chat.send_message(room.id, owner_id, %Send{body: "big"})
+
+      assert {:ok, [attachment]} =
+               Attachments.attach(message.id, owner_id, [allocation.id], Ecto.UUID.generate())
+
+      assert attachment.size_bytes == 26 * 1024 * 1024
+
+      huge = Map.put(file_attrs(), "size_bytes", 200 * 1024 * 1024)
+
+      assert {:error, {:file_too_large, 104_857_600}} =
+               Attachments.allocate(room.id, owner_id, [huge])
+    end
+
+    test "a lowered cap refuses what fit before", %{owner_id: owner_id, room: room} do
+      TestEnv.put(:uploads, max_bytes: 512)
+
+      assert {:error, {:file_too_large, 512}} =
+               Attachments.allocate(room.id, owner_id, [file_attrs()])
+    end
+  end
 end

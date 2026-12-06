@@ -30,6 +30,7 @@ defmodule NaradaWeb.Router do
   scope "/api/v1", NaradaWeb do
     pipe_through :api
 
+    get "/server", ServerController, :show
     post "/socket-ticket", SocketTicketController, :create
     get "/inbox", RoomController, :inbox
     get "/rooms/:room_id", RoomController, :show

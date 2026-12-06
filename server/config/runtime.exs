@@ -24,6 +24,25 @@ config :narada,
   attachment_retention_days:
     Narada.Config.retention_days!(System.get_env("NARADA_ATTACHMENT_RETENTION_DAYS"))
 
+# Operator limits. Unset variables leave the defaults in Narada.Limits.
+config :narada, :uploads,
+  max_bytes: Narada.Config.upload_max_bytes!(System.get_env("NARADA_UPLOAD_MAX_BYTES")),
+  allowed_types:
+    Narada.Config.upload_allowed_types!(System.get_env("NARADA_UPLOAD_ALLOWED_TYPES"))
+
+config :narada, Narada.RateLimit,
+  limits:
+    for(
+      action <- Narada.Limits.rate_limit_actions(),
+      limit =
+        Narada.Config.rate_limit!(
+          action,
+          System.get_env("NARADA_RATE_LIMIT_" <> (action |> Atom.to_string() |> String.upcase()))
+        ),
+      into: %{},
+      do: {action, limit}
+    )
+
 config :narada, NaradaWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 

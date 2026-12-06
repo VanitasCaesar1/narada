@@ -928,3 +928,85 @@ components:
           type: string
         has_more:
           type: boolean
+    ServerInfo:
+      type: object
+      description: "The `data` of `GET /api/v1/server`: the contract version and every limit of this deployment. Read the limits from here and never hardcode them. `feature_level` grows by one with each additive contract change inside v1 (see the changelog)."
+      required: [api_version, protocol_versions, feature_level, server_version, limits]
+      properties:
+        api_version:
+          type: integer
+          format: int64
+          description: "The route prefix generation: `1` for `/api/v1`."
+        protocol_versions:
+          type: array
+          description: "The socket protocol versions the server speaks."
+          items: {type: integer, format: int64}
+        feature_level:
+          type: integer
+          format: int64
+          minimum: 1
+        server_version:
+          type: string
+        limits:
+          type: object
+          required:
+            - upload_max_bytes
+            - upload_allowed_types
+            - message_body_max
+            - message_custom_max_bytes
+            - http_body_max_bytes
+            - max_room_members
+            - presence_query_max_user_ids
+            - history_limit_max
+            - socket_max_frame_bytes
+            - socket_max_channels
+            - rate_limits
+          properties:
+            upload_max_bytes:
+              type: integer
+              format: int64
+              minimum: 1
+              description: "The largest upload, in bytes."
+            upload_allowed_types:
+              type: array
+              description: "Allowed upload content types; `[\"*\"]` when any well-formed type is allowed."
+              items: {type: string}
+            message_body_max:
+              type: integer
+              format: int64
+              description: "The longest message `body`, in Unicode code points."
+            message_custom_max_bytes:
+              type: integer
+              format: int64
+              description: "The largest message `custom`, as compact JSON, in bytes."
+            http_body_max_bytes:
+              type: integer
+              format: int64
+            max_room_members:
+              type: integer
+              format: int64
+            presence_query_max_user_ids:
+              type: integer
+              format: int64
+              description: "The most user ids one presence `query` may carry."
+            history_limit_max:
+              type: integer
+              format: int64
+              description: "The largest `limit` of a history or room events page."
+            socket_max_frame_bytes:
+              type: integer
+              format: int64
+              description: "The largest inbound socket frame. A larger frame closes the socket with 1009."
+            socket_max_channels:
+              type: integer
+              format: int64
+              description: "The most channels one socket may join."
+            rate_limits:
+              type: object
+              description: "Requests per minute per user and node. `0` means the limit is off. In a cluster each node counts separately, so the effective limit is the number of nodes times the setting."
+              required: [send, reaction, upload, typing]
+              properties:
+                send: {type: integer, format: int64, minimum: 0}
+                reaction: {type: integer, format: int64, minimum: 0}
+                upload: {type: integer, format: int64, minimum: 0}
+                typing: {type: integer, format: int64, minimum: 0}

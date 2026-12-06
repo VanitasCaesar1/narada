@@ -55,7 +55,7 @@ defmodule Narada.Attachments.UploadSession do
       :state
     ])
     |> validate_inclusion(:state, @states)
-    |> validate_number(:size_bytes, greater_than: 0, less_than_or_equal_to: 25 * 1024 * 1024)
+    |> validate_number(:size_bytes, greater_than: 0)
     |> validate_format(:checksum_sha256, ~r/^[0-9a-f]{64}$/)
     |> validate_format(:checksum_md5, ~r/^[0-9a-f]{32}$/)
     |> unique_constraint(:storage_key)

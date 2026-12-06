@@ -8,7 +8,7 @@ defmodule Narada.Ledger do
   alias Narada.Repo
 
   @default_limit 50
-  @max_limit 100
+  @max_limit Narada.Limits.history_limit_max()
 
   def fingerprint(value) do
     value

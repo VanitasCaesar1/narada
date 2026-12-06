@@ -12,6 +12,8 @@ defmodule Narada.Storage do
 
   @type key :: String.t()
 
+  @inline_types ~w(image/jpeg image/png image/webp image/gif image/heic image/heif)
+
   @callback presign_put(
               key,
               %{content_type: String.t(), size_bytes: non_neg_integer(), md5_b64: String.t()},
@@ -45,9 +47,10 @@ defmodule Narada.Storage do
   end
 
   @doc """
-  The `Content-Disposition` value for a download: `inline` for image, video and
-  audio types, otherwise `attachment`, with an ASCII fallback and an RFC 5987
-  `filename*`.
+  The `Content-Disposition` value for a download: `inline` for the raster image types in
+  `@inline_types` and for video and audio types, otherwise `attachment` (so `image/svg+xml`
+  and any other active content is never shown inline), with an ASCII fallback and an
+  RFC 5987 `filename*`.
   """
   def content_disposition(filename, content_type) do
     fallback = String.replace(filename, ~r/[^\x20-\x7e]|["\\%;\/]/u, "_")
@@ -56,7 +59,7 @@ defmodule Narada.Storage do
   end
 
   defp disposition_type(content_type) do
-    if String.starts_with?(content_type, ["image/", "video/", "audio/"]),
+    if content_type in @inline_types or String.starts_with?(content_type, ["video/", "audio/"]),
       do: "inline",
       else: "attachment"
   end

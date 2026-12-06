@@ -26,11 +26,19 @@ defmodule Narada.StorageTest do
 
   describe "content_disposition/2" do
     test "inline for image, video and audio, attachment otherwise" do
-      for type <- ["image/png", "video/mp4", "audio/ogg"] do
+      for type <-
+            ~w(image/jpeg image/png image/webp image/gif image/heic image/heif) ++
+              ["video/mp4", "video/x-custom", "audio/ogg", "audio/x-custom"] do
         assert "inline; " <> _ = Storage.content_disposition("a.bin", type)
       end
 
-      for type <- ["application/pdf", "text/html", "application/octet-stream"] do
+      for type <- [
+            "application/pdf",
+            "text/html",
+            "application/octet-stream",
+            "image/svg+xml",
+            "image/x-custom"
+          ] do
         assert "attachment; " <> _ = Storage.content_disposition("a.bin", type)
       end
     end

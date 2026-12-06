@@ -5,8 +5,8 @@ defmodule Narada.Chat.Message do
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
   @types ~w(text system custom attachment image file audio)
-  @body_max 10_000
-  @custom_max_bytes 16_384
+  @body_max Narada.Limits.message_body_max()
+  @custom_max_bytes Narada.Limits.message_custom_max_bytes()
 
   @doc "The longest `body`, in Unicode code points."
   @spec body_max() :: pos_integer()

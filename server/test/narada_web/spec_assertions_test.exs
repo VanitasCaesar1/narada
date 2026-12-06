@@ -12,7 +12,7 @@ defmodule NaradaWeb.SpecAssertionsTest do
                  MembershipProfileUpdatedPayload MembershipLeftPayload RoomUpdatedPayload
                  TypingEvent ReceiptDelivered ReceiptRead InboxUpdated InboxRemoved PresenceStatus
                  PresenceUpdated PresenceJoinReply PresenceQueryReply PresenceIntentReply
-                 PresenceActivityReply)
+                 PresenceActivityReply ServerInfo)
 
   test "every component builds into its own validator key" do
     assert component_names() == Enum.sort(@components)

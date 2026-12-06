@@ -56,7 +56,7 @@ defmodule NaradaWeb.RoomController do
     with {:ok, room} <- fetch_room(id),
          :ok <- reject_cursor_aliases(query),
          {:ok, cursors} <- history_cursors(query),
-         {:ok, limit} <- Params.limit(query, 50, 100),
+         {:ok, limit} <- Params.limit(query, 50, Narada.Limits.history_limit_max()),
          {:ok, generation} <- fetch_generation(query),
          {:ok, page} <-
            Ledger.history(
@@ -78,7 +78,7 @@ defmodule NaradaWeb.RoomController do
              required: true,
              reason: :invalid_cursor
            ),
-         {:ok, limit} <- Params.limit(query, 50, 100),
+         {:ok, limit} <- Params.limit(query, 50, Narada.Limits.history_limit_max()),
          {:ok, generation} <- fetch_generation(query),
          {:ok, page} <-
            Ledger.replay(room.id, conn.assigns.current_user_id, after_sequence,

@@ -25,7 +25,7 @@ defmodule Narada.Chat do
   alias Narada.Ledger.EventType
   alias NaradaWeb.{Params, Realtime}
 
-  @max_members 100
+  @max_members Narada.Limits.max_room_members()
   @topic_prefix "chat:room:"
   @inbox_topic_prefix "chat:inbox:"
   @search_cursor_salt "room search v1"
