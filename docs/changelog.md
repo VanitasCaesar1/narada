@@ -36,7 +36,9 @@ Additive changes inside v1.
   `POST /api/v1/rooms/{room_id}/uploads` that is not an object is refused with
   `invalid_payload` instead of a `500`. `POST /admin/v1/rooms/{room_id}/messages` refuses a
   `client_message_id` that is not a UUID string, where any 16-character string got through
-  and failed with a `500`.
+  and failed with a `500`. A NUL in a value taken from the URL path, such as the `subject` of
+  `/admin/v1/users/{subject}/suspend`, is refused with the route's usual error instead of a
+  `500`.
 
 ## Feature level 3
 

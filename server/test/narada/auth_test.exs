@@ -74,12 +74,15 @@ defmodule Narada.AuthTest do
                base(%{"exp" => now() - 60}) |> sign() |> Auth.verify_token()
     end
 
-    test "sub is required, non-empty and at most 255 bytes" do
+    test "sub is required, non-empty, at most 255 bytes and free of NUL" do
       assert {:error, :invalid_subject} =
                base() |> Map.delete("sub") |> sign() |> Auth.verify_token()
 
       assert {:error, :invalid_subject} = base(%{"sub" => ""}) |> sign() |> Auth.verify_token()
       assert {:error, :invalid_subject} = base(%{"sub" => 42}) |> sign() |> Auth.verify_token()
+
+      assert {:error, :invalid_subject} =
+               base(%{"sub" => "a\u0000b"}) |> sign() |> Auth.verify_token()
 
       assert {:ok, _} =
                base(%{"sub" => String.duplicate("a", 255)}) |> sign() |> Auth.verify_token()
