@@ -110,7 +110,7 @@ defmodule Narada.Chat do
   end
 
   defp check_create_limit(members) do
-    if length(members) > @max_members, do: {:error, :member_limit}, else: :ok
+    if length(members) > @max_members, do: {:error, {:member_limit, @max_members}}, else: :ok
   end
 
   defp build_create_members(members) do
@@ -227,7 +227,7 @@ defmodule Narada.Chat do
     admins = fn roles -> roles |> Map.values() |> Enum.count(&(&1 == "admin")) end
 
     cond do
-      map_size(projected) > @max_members -> {:error, :member_limit}
+      map_size(projected) > @max_members -> {:error, {:member_limit, @max_members}}
       admins.(projected) == 0 and admins.(current) > 0 -> {:error, :last_admin}
       true -> :ok
     end
@@ -586,7 +586,7 @@ defmodule Narada.Chat do
            ) do
       {:ok, message}
     else
-      _ -> {:error, :not_found}
+      _ -> {:error, :message_not_found}
     end
   end
 
@@ -664,9 +664,6 @@ defmodule Narada.Chat do
             broadcast_inbox_update(member.user_id, room.id, "member.added")
             {:ok, member, :added}
 
-          {:error, :too_many_members} ->
-            {:error, :member_limit}
-
           {:error, :already_member} ->
             put_member(room, attrs)
 
@@ -720,7 +717,7 @@ defmodule Narada.Chat do
             )
             |> Repo.all()
 
-          current = Enum.find(active, &(&1.id == member.id)) || Repo.rollback(:not_found)
+          current = Enum.find(active, &(&1.id == member.id)) || Repo.rollback(:target_not_member)
 
           sole_admin? = current.role == "admin" and Enum.count(active, &(&1.role == "admin")) == 1
           if sole_admin? and role != "admin", do: Repo.rollback(:last_admin)
@@ -803,93 +800,78 @@ defmodule Narada.Chat do
   defp maybe_put_profile(acc, key, _cur, next), do: Map.put(acc, key, next)
 
   def remove_member(room_id, actor_id, target_user_id) do
-    result =
-      Repo.transaction(fn ->
-        room = Repo.one(from r in Room, where: r.id == ^room_id, lock: "FOR UPDATE")
+    with {:ok, room_id} <- cast_id(room_id, :room_not_found),
+         {:ok, member} <-
+           Repo.transact(fn -> leave_room(room_id, actor_id, target_user_id) end) do
+      Ledger.dispatch(room_id)
 
-        if is_nil(room), do: Repo.rollback(:not_found)
-        if room.kind != "group", do: Repo.rollback(:not_group)
+      broadcast(room_id, "member.removed", %{
+        room_id: room_id,
+        user_id: member.user_id,
+        actor_id: actor_id
+      })
 
-        members =
-          RoomMember
-          |> where([member], member.room_id == ^room_id and is_nil(member.left_sequence))
-          |> lock("FOR UPDATE")
-          |> Repo.all()
-
-        actor = Enum.find(members, &(&1.user_id == actor_id))
-        target = Enum.find(members, &(&1.user_id == target_user_id))
-
-        if is_nil(target), do: Repo.rollback(:not_found)
-
-        action = if actor_id == target_user_id, do: :leave, else: :remove_member
-
-        case Policy.authorize(room, actor, action) do
-          :ok -> :ok
-          {:error, reason} -> Repo.rollback(reason)
-        end
-
-        cond do
-          target.role == "admin" and Enum.count(members, &(&1.role == "admin")) == 1 ->
-            Repo.rollback(:last_admin)
-
-          true ->
-            {:ok, ledger} =
-              Ledger.allocate(
-                Repo,
-                room,
-                Ledger.fingerprint(%{actor_id: actor_id, target_user_id: target_user_id})
-              )
-
-            member =
-              target
-              |> RoomMember.changeset(%{left_sequence: ledger.sequence})
-              |> Repo.update!()
-
-            remaining_member_ids =
-              members
-              |> Enum.reject(&(&1.user_id == member.user_id))
-              |> Enum.map(& &1.user_id)
-
-            {:ok, _event} =
-              Ledger.insert_event(Repo, %{
-                room_id: room.id,
-                sequence: ledger.sequence,
-                type: "membership.left",
-                actor_id: actor_id,
-                payload: member_payload(member)
-              })
-
-            {:ok, _} =
-              Sync.append(
-                Repo,
-                member.user_id,
-                room.id,
-                "membership.left",
-                %{"removed" => true, "generation" => member.generation}
-              )
-
-            {:ok, _} = Sync.append_many(Repo, remaining_member_ids, room.id, "room.head")
-            {:ok, _job} = Ledger.enqueue_dispatch(Repo, room.id)
-
-            member
-        end
-      end)
-
-    case result do
-      {:ok, member} ->
-        Ledger.dispatch(room_id)
-
-        broadcast(room_id, "member.removed", %{
-          room_id: room_id,
-          user_id: member.user_id,
-          actor_id: actor_id
-        })
-
-        {:ok, member}
-
-      {:error, reason} ->
-        {:error, reason}
+      {:ok, member}
     end
+  end
+
+  # The caller's membership is checked before the target is looked up, so a non-member learns
+  # nothing about who is in the room.
+  defp leave_room(room_id, actor_id, target_user_id) do
+    room = Repo.one(from r in Room, where: r.id == ^room_id, lock: "FOR UPDATE")
+
+    members =
+      RoomMember
+      |> where([member], member.room_id == ^room_id and is_nil(member.left_sequence))
+      |> lock("FOR UPDATE")
+      |> Repo.all()
+
+    actor = Enum.find(members, &(&1.user_id == actor_id))
+    target = Enum.find(members, &(&1.user_id == target_user_id))
+    action = if actor_id == target_user_id, do: :leave, else: :remove_member
+
+    with %Room{} <- room || {:error, :room_not_found},
+         %RoomMember{} <- actor || {:error, :not_member},
+         :ok <- if(room.kind == "group", do: :ok, else: {:error, :not_group}),
+         %RoomMember{} <- target || {:error, :target_not_member},
+         :ok <- Policy.authorize(room, actor, action),
+         :ok <- check_not_last_admin(target, members),
+         {:ok, ledger} <-
+           Ledger.allocate(
+             Repo,
+             room,
+             Ledger.fingerprint(%{actor_id: actor_id, target_user_id: target_user_id})
+           ),
+         member =
+           target |> RoomMember.changeset(%{left_sequence: ledger.sequence}) |> Repo.update!(),
+         {:ok, _event} <-
+           Ledger.insert_event(Repo, %{
+             room_id: room.id,
+             sequence: ledger.sequence,
+             type: "membership.left",
+             actor_id: actor_id,
+             payload: member_payload(member)
+           }),
+         {:ok, _} <-
+           Sync.append(
+             Repo,
+             member.user_id,
+             room.id,
+             "membership.left",
+             %{"removed" => true, "generation" => member.generation}
+           ),
+         remaining_member_ids =
+           members |> Enum.reject(&(&1.user_id == member.user_id)) |> Enum.map(& &1.user_id),
+         {:ok, _} <- Sync.append_many(Repo, remaining_member_ids, room.id, "room.head"),
+         {:ok, _job} <- Ledger.enqueue_dispatch(Repo, room.id) do
+      {:ok, member}
+    end
+  end
+
+  defp check_not_last_admin(target, members) do
+    if target.role == "admin" and Enum.count(members, &(&1.role == "admin")) == 1,
+      do: {:error, :last_admin},
+      else: :ok
   end
 
   @doc """
@@ -1149,8 +1131,8 @@ defmodule Narada.Chat do
   # preference action. These change only the caller's own member row, so they run
   # without the room lock.
   defp preference_context(room_id, user_id, action) do
-    with %Room{} = room <- resolve_room(room_id) || {:error, :not_found},
-         %RoomMember{} = member <- get_member(room.id, user_id) || {:error, :forbidden},
+    with %Room{} = room <- resolve_room(room_id) || {:error, :room_not_found},
+         %RoomMember{} = member <- get_member(room.id, user_id) || {:error, :not_member},
          :ok <- Policy.authorize(room, member, action) do
       {:ok, room, member}
     end
@@ -1159,18 +1141,13 @@ defmodule Narada.Chat do
   ## Messages
 
   def send_message(room_id, sender_id, attrs) do
-    with %Room{} = room <- get_room(room_id) || :not_found,
-         %RoomMember{} <- get_member(room.id, sender_id) || :forbidden,
+    with %Room{} = room <- get_room(room_id) || {:error, :room_not_found},
+         %RoomMember{} <- get_member(room.id, sender_id) || {:error, :not_member},
          :ok <- check_public_message_attrs(attrs),
          :ok <- validate_reply(room.id, attrs) do
       with {:ok, message, _status} <-
              do_send(room, sender_id, attrs, notify: true),
            do: {:ok, message}
-    else
-      :not_found -> {:error, :not_found}
-      :forbidden -> {:error, :forbidden}
-      {:error, _} = err -> err
-      other -> {:error, other}
     end
   end
 
@@ -1259,7 +1236,7 @@ defmodule Narada.Chat do
 
     if is_map(custom) do
       if type == "system" or silent == true do
-        {:error, :managed_message}
+        {:error, :reserved_type}
       else
         :ok
       end
@@ -1503,8 +1480,9 @@ defmodule Narada.Chat do
   end
 
   def search_messages_v1(room_id, user_id, opts) do
-    with %Room{} <- Repo.get(Room, room_id) || :not_found,
-         %RoomMember{} = membership <- Ledger.membership_epoch(room_id, user_id) || :forbidden,
+    with %Room{} <- Repo.get(Room, room_id) || {:error, :room_not_found},
+         %RoomMember{} = membership <-
+           Ledger.membership_epoch(room_id, user_id) || {:error, :not_member},
          {:ok, cursor} <- decode_search_cursor(opts[:cursor], room_id, user_id),
          {:ok, author_id} <- optional_search_uuid(opts[:author_id]),
          {:ok, from_at} <- optional_datetime(opts[:from]),
@@ -1543,10 +1521,6 @@ defmodule Narada.Chat do
            context: context
          }}
       end
-    else
-      :not_found -> {:error, :not_found}
-      :forbidden -> {:error, :forbidden}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -1749,22 +1723,38 @@ defmodule Narada.Chat do
   end
 
   def mark_delivered(message_id, user_id, expected_room_id \\ nil) do
-    with %Message{} = message <- Repo.get(Message, message_id) || :not_found,
-         true <- (is_nil(expected_room_id) or message.room_id == expected_room_id) || :forbidden,
-         %RoomMember{} = member <- get_member(message.room_id, user_id) || :forbidden,
-         true <- visible_to_member?(message, member) || :forbidden,
-         {:ok, receipt} <- upsert_receipt(message_id, user_id, :delivered_at) do
-      {:ok, receipt}
-    else
-      reason -> {:error, reason}
+    with {:ok, message, _member} <- receipt_context(message_id, user_id, expected_room_id) do
+      upsert_receipt(message.id, user_id, :delivered_at)
+    end
+  end
+
+  # The message a receipt is for. The caller must be an active member of the room (the expected
+  # room, else the message's) and the message must be in that room and visible to the member;
+  # an unparsable, unknown, foreign or invisible message is `:message_not_found`.
+  defp receipt_context(message_id, user_id, expected_room_id) do
+    message =
+      with {:ok, id} <- Ecto.UUID.cast(message_id), do: Repo.get(Message, id)
+
+    message = if match?(%Message{}, message), do: message
+
+    case expected_room_id || (message && message.room_id) do
+      nil ->
+        {:error, :message_not_found}
+
+      room_id ->
+        with %RoomMember{} = member <- get_member(room_id, user_id) || {:error, :not_member},
+             %Message{room_id: ^room_id} <- message || {:error, :message_not_found},
+             true <- visible_to_member?(message, member) do
+          {:ok, message, member}
+        else
+          {:error, _reason} = error -> error
+          _ -> {:error, :message_not_found}
+        end
     end
   end
 
   def mark_read(message_id, user_id, expected_room_id \\ nil) do
-    with %Message{} = message <- Repo.get(Message, message_id) || :not_found,
-         true <- (is_nil(expected_room_id) or message.room_id == expected_room_id) || :forbidden,
-         %RoomMember{} = visible_member <- get_member(message.room_id, user_id) || :forbidden,
-         true <- visible_to_member?(message, visible_member) || :forbidden do
+    with {:ok, message, _member} <- receipt_context(message_id, user_id, expected_room_id) do
       result =
         Repo.transaction(fn ->
           Repo.one!(from room in Room, where: room.id == ^message.room_id, lock: "FOR UPDATE")
@@ -1778,8 +1768,8 @@ defmodule Narada.Chat do
                 lock: "FOR UPDATE"
             )
 
-          if is_nil(member), do: Repo.rollback(:forbidden)
-          if not visible_to_member?(message, member), do: Repo.rollback(:forbidden)
+          if is_nil(member), do: Repo.rollback(:not_member)
+          if not visible_to_member?(message, member), do: Repo.rollback(:message_not_found)
 
           cursor = max(member.last_read_sequence || 0, message.sequence || 0)
 
@@ -1821,8 +1811,6 @@ defmodule Narada.Chat do
         broadcast_inbox_update(user_id, message.room_id, "receipt.read")
         {:ok, receipt}
       end
-    else
-      reason -> {:error, reason}
     end
   end
 
@@ -2162,16 +2150,20 @@ defmodule Narada.Chat do
   end
 
   defp mutation_context(message_id, user_id, expected_room_id) do
-    with {:ok, room_id} <- Ecto.UUID.cast(expected_room_id),
-         %Room{} = room <- get_room(room_id) || :not_found,
-         true <- member?(room.id, user_id) || :forbidden,
-         {:ok, id} <- Ecto.UUID.cast(message_id),
-         %Message{} = message <- Repo.get_by(Message, id: id, room_id: room.id) || :not_found do
+    with {:ok, room_id} <- cast_id(expected_room_id, :room_not_found),
+         %Room{} = room <- get_room(room_id) || {:error, :room_not_found},
+         true <- member?(room.id, user_id) || {:error, :not_member},
+         {:ok, id} <- cast_id(message_id, :message_not_found),
+         %Message{} = message <-
+           Repo.get_by(Message, id: id, room_id: room.id) || {:error, :message_not_found} do
       {:ok, message, room}
-    else
-      :error -> {:error, :not_found}
-      reason when reason in [:not_found, :forbidden] -> {:error, reason}
-      _ -> {:error, :not_found}
+    end
+  end
+
+  defp cast_id(value, reason) do
+    case Ecto.UUID.cast(value) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, reason}
     end
   end
 
@@ -2189,18 +2181,18 @@ defmodule Narada.Chat do
   defp message_rules(message, user_id) do
     cond do
       message.sender_id != user_id -> {:error, :forbidden}
-      not is_nil(message.deleted_at) -> {:error, :already_deleted}
-      managed_message?(message) -> {:error, :managed}
+      not is_nil(message.deleted_at) -> {:error, :message_deleted}
+      managed_message?(message) -> {:error, :system_message}
       true -> :ok
     end
   end
 
   defp hideable?(message) do
-    if is_nil(message.deleted_at), do: :ok, else: {:error, :already_deleted}
+    if is_nil(message.deleted_at), do: :ok, else: {:error, :message_deleted}
   end
 
   defp mutable_state?(%Message{deleted_at: nil}), do: :ok
-  defp mutable_state?(%Message{}), do: {:error, :already_deleted}
+  defp mutable_state?(%Message{}), do: {:error, :message_deleted}
 
   defp managed_message?(message) do
     message.type == "system" or message.silent
@@ -2271,7 +2263,7 @@ defmodule Narada.Chat do
             Repo.rollback(:already_member)
 
           length(active_members) >= @max_members ->
-            Repo.rollback(:too_many_members)
+            Repo.rollback({:member_limit, @max_members})
 
           true ->
             generation =
@@ -2711,7 +2703,7 @@ defmodule Narada.Chat do
 
     cond do
       length(members) > @max_members ->
-        {:error, :too_many_members}
+        {:error, {:member_limit, @max_members}}
 
       kind == "direct" and (length(user_ids) != 2 or Enum.any?(user_ids, &is_nil/1)) ->
         {:error, :invalid_dm_members}

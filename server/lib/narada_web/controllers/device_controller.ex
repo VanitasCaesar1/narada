@@ -3,11 +3,12 @@ defmodule NaradaWeb.DeviceController do
 
   alias Narada.Devices
 
+  action_fallback NaradaWeb.FallbackController
+
   def register(conn, params) do
     case Devices.register(conn.assigns.current_user_id, params) do
       {:ok, device} -> conn |> put_status(:created) |> json(%{data: device_json(device)})
-      {:error, :device_revoked} -> error(conn, :forbidden, "device_revoked")
-      {:error, changeset} -> changeset_error(conn, changeset)
+      {:error, _reason} = error -> error
     end
   end
 
@@ -21,23 +22,21 @@ defmodule NaradaWeb.DeviceController do
         Devices.disconnect_device(device.id, "device_revoked")
         send_resp(conn, :no_content, "")
 
-      {:error, :not_found} ->
-        error(conn, :not_found, "not found")
+      {:error, _reason} = error ->
+        error
     end
   end
 
-  def revoke(conn, _params), do: error(conn, :unprocessable_entity, "installation_id is required")
+  def revoke(_conn, _params), do: {:error, :invalid_installation_id}
 
   def checkpoint(conn, %{"installation_id" => installation_id} = params) do
     case Devices.checkpoint(conn.assigns.current_user_id, installation_id, params) do
       {:ok, device} -> json(conn, %{data: device_json(device)})
-      {:error, :not_found} -> error(conn, :not_found, "not found")
-      {:error, :invalid_checkpoint} -> error(conn, :unprocessable_entity, "invalid checkpoint")
+      {:error, _reason} = error -> error
     end
   end
 
-  def checkpoint(conn, _params),
-    do: error(conn, :unprocessable_entity, "installation_id is required")
+  def checkpoint(_conn, _params), do: {:error, :invalid_installation_id}
 
   defp device_json(device) do
     %{
@@ -51,17 +50,5 @@ defmodule NaradaWeb.DeviceController do
       last_applied_sync_sequence: device.last_applied_sync_sequence,
       delivered_room_sequences: device.delivered_room_sequences
     }
-  end
-
-  defp changeset_error(conn, changeset) do
-    conn
-    |> put_status(:unprocessable_entity)
-    |> json(%{error: %{code: 422, message: "invalid", fields: Keyword.keys(changeset.errors)}})
-  end
-
-  defp error(conn, status, message) do
-    conn
-    |> put_status(status)
-    |> json(%{error: %{code: Plug.Conn.Status.code(status), message: message}})
   end
 end

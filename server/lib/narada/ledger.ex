@@ -47,7 +47,7 @@ defmodule Narada.Ledger do
           {:ok, %{room: room, fingerprint: fingerprint, sequence: nil, replay: nil}}
       end
     else
-      nil -> {:error, :not_found}
+      nil -> {:error, :room_not_found}
       :error -> {:error, :invalid_operation_id}
     end
   end
@@ -94,9 +94,9 @@ defmodule Narada.Ledger do
   def dispatch(room_id), do: Narada.Ledger.EventDispatcher.dispatch(room_id)
 
   def join_metadata(room_id, user_id) do
-    with %Room{} = room <- Repo.get(Room, room_id),
+    with %Room{} = room <- Repo.get(Room, room_id) || {:error, :room_not_found},
          %RoomMember{} = member <-
-           active_membership(room_id, user_id) do
+           active_membership(room_id, user_id) || {:error, :not_member} do
       read_watermarks =
         from(room_member in RoomMember,
           where: room_member.room_id == ^room_id and is_nil(room_member.left_sequence),
@@ -120,15 +120,14 @@ defmodule Narada.Ledger do
          read_watermarks: read_watermarks,
          unread_count: member.unread_count
        }}
-    else
-      _ -> {:error, :forbidden}
     end
   end
 
   def history(room_id, user_id, opts \\ []) do
-    with %Room{} = room <- Repo.get(Room, room_id) || :not_found,
+    with %Room{} = room <- Repo.get(Room, room_id) || {:error, :room_not_found},
          %RoomMember{} = member <-
-           membership_epoch(room_id, user_id, Keyword.get(opts, :generation)) || :forbidden,
+           membership_epoch(room_id, user_id, Keyword.get(opts, :generation)) ||
+             {:error, :not_member},
          {:ok, mode, cursor} <- history_cursor(opts),
          :ok <- check_history_floor(mode, cursor, member.history_start_sequence),
          high_water = epoch_high_water(room, member),
@@ -152,10 +151,6 @@ defmodule Narada.Ledger do
          history_end_sequence: member.left_sequence,
          membership_generation: member.generation
        }}
-    else
-      :not_found -> {:error, :not_found}
-      :forbidden -> {:error, :forbidden}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -163,9 +158,10 @@ defmodule Narada.Ledger do
 
   def replay(room_id, user_id, after_sequence, opts)
       when is_integer(after_sequence) and after_sequence >= 0 do
-    with %Room{} = room <- Repo.get(Room, room_id) || :not_found,
+    with %Room{} = room <- Repo.get(Room, room_id) || {:error, :room_not_found},
          %RoomMember{} = member <-
-           membership_epoch(room_id, user_id, Keyword.get(opts, :generation)) || :forbidden,
+           membership_epoch(room_id, user_id, Keyword.get(opts, :generation)) ||
+             {:error, :not_member},
          :ok <- check_replay_bounds(room, member, after_sequence) do
       limit = bounded_limit(opts)
       high_water = epoch_high_water(room, member)
@@ -200,10 +196,6 @@ defmodule Narada.Ledger do
          event_floor_sequence: max(room.event_floor_sequence, member.joined_sequence),
          membership_generation: member.generation
        }}
-    else
-      :not_found -> {:error, :not_found}
-      :forbidden -> {:error, :forbidden}
-      {:error, _reason} = error -> error
     end
   end
 

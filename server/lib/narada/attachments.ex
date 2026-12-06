@@ -14,12 +14,12 @@ defmodule Narada.Attachments do
 
   def allocate(room_id, user_id, files) when is_list(files) and length(files) in 1..@max_files do
     with :ok <- require_storage(),
-         {:ok, room_id} <- Ecto.UUID.cast(room_id),
+         {:ok, room_id} <- cast_id(room_id, :room_not_found),
          :ok <- validate_files(files) do
       Repo.transaction(fn ->
         room =
           Repo.one(from room in Room, where: room.id == ^room_id, lock: "FOR UPDATE") ||
-            Repo.rollback(:not_found)
+            Repo.rollback(:room_not_found)
 
         authorize_upload!(room, user_id)
 
@@ -69,9 +69,6 @@ defmodule Narada.Attachments do
           }
         end)
       end)
-    else
-      :error -> {:error, :not_found}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -84,12 +81,13 @@ defmodule Narada.Attachments do
   """
   def complete(session_id, user_id) do
     with :ok <- require_storage(),
-         {:ok, session_id} <- Ecto.UUID.cast(session_id),
-         %UploadSession{user_id: ^user_id} = session <- Repo.get(UploadSession, session_id) do
+         {:ok, session_id} <- cast_id(session_id, :upload_not_found),
+         %UploadSession{user_id: ^user_id} = session <-
+           Repo.get(UploadSession, session_id) || {:error, :upload_not_found} do
       complete_session(session)
     else
       {:error, _reason} = error -> error
-      _ -> {:error, :not_found}
+      _ -> {:error, :upload_not_found}
     end
   end
 
@@ -97,7 +95,7 @@ defmodule Narada.Attachments do
 
   defp complete_session(%UploadSession{state: "allocated"} = session) do
     if expired?(session) do
-      {:error, :invalid_state}
+      {:error, :upload_invalid_state}
     else
       case Storage.head(session.storage_key) do
         {:ok, %{size: size, content_type: type}} ->
@@ -105,7 +103,7 @@ defmodule Narada.Attachments do
             do: mark_verified(session),
             else: abandon_mismatch(session)
 
-        {:error, :not_found} ->
+        {:error, :object_missing} ->
           {:error, :upload_incomplete}
 
         {:error, :storage_not_configured} ->
@@ -117,7 +115,7 @@ defmodule Narada.Attachments do
     end
   end
 
-  defp complete_session(%UploadSession{}), do: {:error, :invalid_state}
+  defp complete_session(%UploadSession{}), do: {:error, :upload_invalid_state}
 
   defp mark_verified(session) do
     now = DateTime.utc_now()
@@ -133,14 +131,14 @@ defmodule Narada.Attachments do
 
     case {count, rows} do
       {1, [verified]} -> {:ok, verified}
-      _ -> {:error, :invalid_state}
+      _ -> {:error, :upload_invalid_state}
     end
   end
 
   defp abandon_mismatch(session) do
     case abandon_session(session.id, session.user_id) do
       {:ok, _session} -> {:error, :verification_mismatch}
-      {:error, _reason} -> {:error, :invalid_state}
+      {:error, _reason} -> {:error, :upload_invalid_state}
     end
   end
 
@@ -155,9 +153,9 @@ defmodule Narada.Attachments do
 
   def attach(message_id, user_id, session_ids, operation_id)
       when is_list(session_ids) and length(session_ids) in 1..@max_files do
-    with {:ok, operation_id} <- Ecto.UUID.cast(operation_id),
-         {:ok, message_id} <- Ecto.UUID.cast(message_id),
-         true <- Enum.all?(session_ids, &match?({:ok, _}, Ecto.UUID.cast(&1))) do
+    with {:ok, operation_id} <- cast_id(operation_id, :invalid_operation_id),
+         {:ok, message_id} <- cast_id(message_id, :message_not_found),
+         :ok <- check_upload_ids(session_ids) do
       result =
         Repo.transaction(fn ->
           # Lock order is room, then message, as in Chat.edit_message. The
@@ -170,11 +168,11 @@ defmodule Narada.Attachments do
                   message.id == ^message_id and message.sender_id == ^user_id and
                     is_nil(message.deleted_at),
                 select: message.room_id
-            ) || Repo.rollback(:not_found)
+            ) || Repo.rollback(:message_not_found)
 
           room =
             Repo.one(from room in Room, where: room.id == ^room_id, lock: "FOR UPDATE") ||
-              Repo.rollback(:not_found)
+              Repo.rollback(:room_not_found)
 
           message =
             Repo.one(
@@ -183,7 +181,7 @@ defmodule Narada.Attachments do
                   message.id == ^message_id and message.sender_id == ^user_id and
                     message.room_id == ^room.id and is_nil(message.deleted_at),
                 lock: "FOR UPDATE"
-            ) || Repo.rollback(:not_found)
+            ) || Repo.rollback(:message_not_found)
 
           authorize_upload!(room, user_id)
           request = %{message_id: message.id, upload_session_ids: session_ids}
@@ -203,7 +201,7 @@ defmodule Narada.Attachments do
               sessions = lock_sessions(session_ids, message.room_id, user_id)
 
               if length(sessions) != length(Enum.uniq(session_ids)),
-                do: Repo.rollback(:invalid_upload_session)
+                do: Repo.rollback(:upload_invalid_state)
 
               existing =
                 Repo.aggregate(
@@ -297,16 +295,27 @@ defmodule Narada.Attachments do
         {:error, reason} ->
           {:error, reason}
       end
-    else
-      reason -> {:error, reason}
     end
   end
 
   def attach(_message_id, _user_id, _session_ids, _operation_id),
     do: {:error, :invalid_file_count}
 
+  defp cast_id(value, reason) do
+    case Ecto.UUID.cast(value) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, reason}
+    end
+  end
+
+  defp check_upload_ids(ids) do
+    if Enum.all?(ids, &match?({:ok, _}, Ecto.UUID.cast(&1))),
+      do: :ok,
+      else: {:error, :invalid_upload_ids}
+  end
+
   def authorize_download(attachment_id, user_id) do
-    with {:ok, attachment_id} <- Ecto.UUID.cast(attachment_id),
+    with {:ok, attachment_id} <- cast_id(attachment_id, :attachment_not_found),
          %Attachment{deleted_at: nil, deletion_state: "active"} = attachment <-
            Repo.get(Attachment, attachment_id),
          true <- Ledger.authorized_at?(attachment.room_id, user_id, attachment.attached_sequence) do
@@ -329,7 +338,8 @@ defmodule Narada.Attachments do
           {:error, reason}
       end
     else
-      _ -> {:error, :not_found}
+      {:error, _reason} = error -> error
+      _ -> {:error, :attachment_not_found}
     end
   end
 
@@ -344,14 +354,8 @@ defmodule Narada.Attachments do
   end
 
   def delete_attachment(attachment_id, user_id) do
-    with {:ok, attachment_id} <- Ecto.UUID.cast(attachment_id) do
+    with {:ok, attachment_id} <- cast_id(attachment_id, :attachment_not_found) do
       Repo.transaction(fn -> request_user_deletion(attachment_id, user_id) end)
-      |> case do
-        {:ok, result} -> {:ok, result}
-        {:error, reason} -> {:error, reason}
-      end
-    else
-      :error -> {:error, :not_found}
     end
   end
 
@@ -360,7 +364,7 @@ defmodule Narada.Attachments do
       %Attachment{deletion_state: "deleted"} -> {:ok, :already_deleted}
       %Attachment{deletion_state: "deletion_pending"} = attachment -> {:ok, attachment}
       %Attachment{} -> {:error, :invalid_state}
-      nil -> {:error, :not_found}
+      nil -> {:error, :attachment_not_found}
     end
   end
 
@@ -467,7 +471,7 @@ defmodule Narada.Attachments do
          :ok <- Chat.authorize_send(room, user_id) do
       :ok
     else
-      false -> Repo.rollback(:forbidden)
+      false -> Repo.rollback(:not_member)
       {:error, reason} -> Repo.rollback(reason)
     end
   end
@@ -481,7 +485,7 @@ defmodule Narada.Attachments do
             lock: "FOR UPDATE"
 
         query = if user_id, do: where(query, [session], session.user_id == ^user_id), else: query
-        session = Repo.one(query) || Repo.rollback(:not_found)
+        session = Repo.one(query) || Repo.rollback(:upload_not_found)
 
         session
         |> UploadSession.changeset(%{state: "abandoned", abandoned_at: DateTime.utc_now()})
@@ -541,7 +545,7 @@ defmodule Narada.Attachments do
         deletion_result(attachment)
 
       nil ->
-        Repo.rollback(:not_found)
+        Repo.rollback(:attachment_not_found)
     end
   end
 
@@ -553,7 +557,7 @@ defmodule Narada.Attachments do
          ) do
       %Attachment{deletion_state: "active"} = attachment -> request_deletion(attachment, nil)
       %Attachment{} = attachment -> deletion_result(attachment)
-      nil -> Repo.rollback(:not_found)
+      nil -> Repo.rollback(:attachment_not_found)
     end
   end
 
@@ -625,7 +629,7 @@ defmodule Narada.Attachments do
         Repo.rollback(:invalid_state)
 
       nil ->
-        Repo.rollback(:not_found)
+        Repo.rollback(:attachment_not_found)
     end
   end
 

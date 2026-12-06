@@ -38,9 +38,9 @@ defmodule Narada.Media do
 
   def validate_upload(content_type, size_bytes) do
     cond do
-      content_type not in @allowed_mimes -> {:error, :unsupported_mime}
+      content_type not in @allowed_mimes -> {:error, :file_type_not_allowed}
       not is_integer(size_bytes) or size_bytes <= 0 -> {:error, :invalid_size}
-      size_bytes > @max_bytes -> {:error, :too_large}
+      size_bytes > @max_bytes -> {:error, {:file_too_large, @max_bytes}}
       true -> :ok
     end
   end

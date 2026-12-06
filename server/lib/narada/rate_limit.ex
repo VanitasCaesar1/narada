@@ -19,8 +19,7 @@ defmodule Narada.RateLimit do
   @doc "`:ok`, or `{:error, :rate_limited}` once `user_id` has used this minute's allowance for `action`."
   @spec check(String.t(), atom()) :: :ok | {:error, :rate_limited}
   def check(user_id, action) when is_map_key(@limits, action) and is_binary(user_id) do
-    window = div(System.monotonic_time(:millisecond), @window_ms)
-    key = {action, user_id, window}
+    key = {action, user_id, window(System.monotonic_time(:millisecond))}
 
     try do
       if :ets.update_counter(@table, key, {2, 1}, {key, 0}) > Map.fetch!(@limits, action),
@@ -34,6 +33,19 @@ defmodule Narada.RateLimit do
 
   def check(_user_id, _action), do: :ok
 
+  @doc """
+  Whole seconds, at least 1, until the current window ends. It is the `Retry-After` value and
+  `details.retry_after` of a `rate_limited` error.
+  """
+  @spec retry_after() :: pos_integer()
+  def retry_after, do: retry_after(System.monotonic_time(:millisecond))
+
+  @doc false
+  def retry_after(now_ms), do: max(1, ceil((@window_ms - Integer.mod(now_ms, @window_ms)) / 1000))
+
+  # The monotonic clock may be negative, so windows use floor division.
+  defp window(now_ms), do: Integer.floor_div(now_ms, @window_ms)
+
   @impl true
   def init(_opts) do
     :ets.new(@table, [:set, :public, :named_table, write_concurrency: true])
@@ -43,7 +55,7 @@ defmodule Narada.RateLimit do
 
   @impl true
   def handle_info(:sweep, state) do
-    current = div(System.monotonic_time(:millisecond), @window_ms)
+    current = window(System.monotonic_time(:millisecond))
     :ets.select_delete(@table, [{{{:_, :_, :"$1"}, :_}, [{:<, :"$1", current}], [true]}])
     schedule_sweep()
     {:noreply, state}

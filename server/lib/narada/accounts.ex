@@ -146,7 +146,7 @@ defmodule Narada.Accounts do
   defp set_status(user_id, status) do
     case get_user(user_id) do
       nil ->
-        {:error, :not_found}
+        {:error, :user_not_found}
 
       user ->
         user |> Ecto.Changeset.change(status: status) |> Repo.update()

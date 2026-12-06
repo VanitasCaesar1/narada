@@ -24,7 +24,7 @@ defmodule Narada.MediaTest do
   end
 
   test "rejects bad mime; accepts voice" do
-    assert {:error, :unsupported_mime} = Media.validate_upload("application/x-evil", 10)
+    assert {:error, :file_type_not_allowed} = Media.validate_upload("application/x-evil", 10)
     assert :ok = Media.validate_upload("audio/mpeg", 1000)
     assert :ok = Media.validate_upload("image/jpeg", 1000)
   end

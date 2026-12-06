@@ -24,7 +24,7 @@ defmodule Narada.Storage do
               {:ok, %{url: String.t(), expires_at: DateTime.t()}} | {:error, term}
   @callback head(key) ::
               {:ok, %{size: non_neg_integer(), content_type: String.t()}}
-              | {:error, :not_found | term}
+              | {:error, :object_missing | term}
   @callback delete(key) :: :ok | {:error, term}
 
   @doc "The configured adapter module, or nil."

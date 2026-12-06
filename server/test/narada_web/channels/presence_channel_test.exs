@@ -23,33 +23,42 @@ defmodule NaradaWeb.PresenceChannelTest do
   end
 
   test "only the authenticated private topic can be joined", context do
-    assert {:error, %{reason: "unauthorized"}} =
+    assert {:error, error} =
              subscribe_and_join(
                context.viewer_socket,
                "presence:#{context.peer_id}",
                join_payload()
              )
 
-    assert {:error, %{reason: "unauthorized"}} =
+    assert %{"code" => "forbidden", "status" => 403} = wire(error)
+
+    assert {:error, error} =
              subscribe_and_join(context.viewer_socket, "presence:user", join_payload())
+
+    assert %{"code" => "forbidden"} = wire(error)
   end
 
   test "join validates device activity and returns intent plus filtered offline state", context do
     stranger_id = Ecto.UUID.generate()
 
-    assert {:error, %{reason: "invalid_device_id"}} =
+    assert {:error, device_error} =
              subscribe_and_join(
                context.viewer_socket,
                "presence:#{context.viewer_id}",
                %{"device_id" => "", "activity" => "active"}
              )
 
-    assert {:error, %{reason: "invalid_activity"}} =
+    assert %{"code" => "invalid_request", "details" => %{"reason" => "invalid_device_id"}} =
+             wire(device_error)
+
+    assert {:error, activity_error} =
              subscribe_and_join(
                context.viewer_socket,
                "presence:#{context.viewer_id}",
                %{"device_id" => Ecto.UUID.generate(), "activity" => "busy"}
              )
+
+    assert %{"details" => %{"reason" => "invalid_activity"}} = wire(activity_error)
 
     payload =
       join_payload(%{
@@ -79,11 +88,13 @@ defmodule NaradaWeb.PresenceChannelTest do
       )
 
     invalid_ref = push(socket, "query", %{"user_ids" => ["not-a-uuid"]})
-    assert_reply invalid_ref, :error, %{reason: "invalid_user_ids"}
+    assert_reply invalid_ref, :error, invalid_error
+    assert %{"details" => %{"reason" => "invalid_user_ids"}} = wire(invalid_error)
 
     too_many = Enum.map(1..81, fn _ -> Ecto.UUID.generate() end)
     too_many_ref = push(socket, "query", %{"user_ids" => too_many})
-    assert_reply too_many_ref, :error, %{reason: "too_many_user_ids"}
+    assert_reply too_many_ref, :error, too_many_error
+    assert %{"details" => %{"reason" => "too_many_user_ids"}} = wire(too_many_error)
 
     duplicate_ref = push(socket, "query", %{"user_ids" => List.duplicate(peer_id, 81)})
     assert_reply duplicate_ref, :ok, %{users: %{^peer_id => %{status: "offline"}}}
@@ -165,10 +176,17 @@ defmodule NaradaWeb.PresenceChannelTest do
     assert_push "presence.updated", %{user_id: ^peer_id, status: "dnd", version: 1}, 5_000
 
     conflict_ref = push(peer_socket, "intent:set", %{"intent" => "idle", "version" => 0})
-    assert_reply conflict_ref, :error, %{reason: "version_conflict", intent: "dnd", version: 1}
+    assert_reply conflict_ref, :error, conflict
+
+    assert %{
+             "code" => "version_conflict",
+             "status" => 409,
+             "details" => %{"intent" => "dnd", "intent_version" => 1}
+           } = wire(conflict)
 
     invalid_ref = push(peer_socket, "activity:set", %{"activity" => "busy"})
-    assert_reply invalid_ref, :error, %{reason: "invalid_activity"}
+    assert_reply invalid_ref, :error, activity_error
+    assert %{"details" => %{"reason" => "invalid_activity"}} = wire(activity_error)
 
     assert viewer_socket.topic == "presence:#{context.viewer_id}"
   end

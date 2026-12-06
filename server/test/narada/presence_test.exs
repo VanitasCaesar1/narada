@@ -14,7 +14,10 @@ defmodule Narada.PresenceTest do
 
       assert {:ok, %{intent: "online", version: 0}} = Presence.fetch_intent(user_id)
       assert {:ok, %{intent: "dnd", version: 1}} = Presence.upsert_intent(user_id, "dnd", 0)
-      assert {:error, :version_conflict} = Presence.upsert_intent(user_id, "idle", 0)
+
+      assert {:error, {:version_conflict, "dnd", 1}} =
+               Presence.upsert_intent(user_id, "idle", 0)
+
       assert {:ok, %{intent: "idle", version: 2}} = Presence.upsert_intent(user_id, "idle", 1)
 
       assert {:ok, intents} = Presence.fetch_intents([user_id, other_id])

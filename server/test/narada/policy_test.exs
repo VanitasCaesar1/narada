@@ -27,17 +27,17 @@ defmodule Narada.PolicyTest do
 
   describe "authorize/4 in order" do
     test "no member or a member who left is forbidden" do
-      assert {:error, :forbidden} = Policy.authorize(room(), nil, "send")
-      assert {:error, :forbidden} = Policy.authorize(room(), member(%{left_sequence: 5}), "mute")
+      assert {:error, :not_member} = Policy.authorize(room(), nil, "send")
+      assert {:error, :not_member} = Policy.authorize(room(), member(%{left_sequence: 5}), "mute")
     end
 
     test "forbidden comes before frozen" do
-      assert {:error, :forbidden} = Policy.authorize(room(%{frozen: true}), nil, "send")
+      assert {:error, :not_member} = Policy.authorize(room(%{frozen: true}), nil, "send")
     end
 
     test "frozen comes before send_blocked and expired" do
       r = room(%{frozen: true, send_until: past()})
-      assert {:error, :frozen} = Policy.authorize(r, member(%{send_blocked: true}), "send")
+      assert {:error, :room_frozen} = Policy.authorize(r, member(%{send_blocked: true}), "send")
     end
 
     test "send_blocked comes before expired" do
@@ -47,7 +47,7 @@ defmodule Narada.PolicyTest do
 
     test "expired comes before the permission check" do
       r = room(%{kind: "direct", send_until: past()})
-      assert {:error, :expired} = Policy.authorize(r, member(), "send")
+      assert {:error, :send_window_closed} = Policy.authorize(r, member(), "send")
     end
 
     test "send_until in the future allows writes" do
@@ -76,12 +76,12 @@ defmodule Narada.PolicyTest do
     test "allowed inside the window, too_old past it" do
       assert :ok = Policy.authorize(room(), member(), "edit_own", %{age_seconds: 900})
 
-      assert {:error, :too_old} =
+      assert {:error, :edit_window_closed} =
                Policy.authorize(room(), member(), "edit_own", %{age_seconds: 901})
 
       assert :ok = Policy.authorize(room(), member(), "delete_own", %{age_seconds: 3600})
 
-      assert {:error, :too_old} =
+      assert {:error, :delete_window_closed} =
                Policy.authorize(room(), member(), "delete_own", %{age_seconds: 3601})
     end
 
@@ -98,8 +98,8 @@ defmodule Narada.PolicyTest do
   describe "locks against write and non-write actions" do
     test "frozen, send_until and send_blocked block every write action" do
       locks = [
-        {room(%{frozen: true}), member(), :frozen},
-        {room(%{send_until: past()}), member(), :expired},
+        {room(%{frozen: true}), member(), :room_frozen},
+        {room(%{send_until: past()}), member(), :send_window_closed},
         {room(), member(%{send_blocked: true}), :send_blocked}
       ]
 
@@ -153,7 +153,7 @@ defmodule Narada.PolicyTest do
       assert group["admin"] == Policy.defaults()["group"]["admin"]
       assert Policy.profile("direct") == Policy.defaults()["direct"]
 
-      assert {:error, :too_old} =
+      assert {:error, :edit_window_closed} =
                Policy.authorize(room(), member(), "edit_own", %{age_seconds: 301})
 
       assert {:error, :not_permitted} = Policy.authorize(room(), member(), "react")

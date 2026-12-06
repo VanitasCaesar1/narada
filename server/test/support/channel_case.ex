@@ -21,4 +21,10 @@ defmodule NaradaWeb.ChannelCase do
     {ticket, _expires_at} = Narada.SocketTicket.issue(user_id, device.id)
     [connect_info: %{auth_token: ticket}]
   end
+
+  @doc """
+  The JSON form of a channel payload: atoms become strings, so an assertion reads what a client
+  receives (`assert wire(reply)["code"] == "room_frozen"`).
+  """
+  def wire(payload), do: payload |> Jason.encode!() |> Jason.decode!()
 end

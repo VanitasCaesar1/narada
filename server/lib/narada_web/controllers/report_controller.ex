@@ -2,20 +2,13 @@ defmodule NaradaWeb.ReportController do
   use NaradaWeb, :controller
   alias Narada.Reports
 
+  action_fallback NaradaWeb.FallbackController
+
   def create(conn, %{"id" => message_id} = params) do
     user_id = conn.assigns.current_user_id
 
-    case Reports.report_message(message_id, user_id, params["reason"]) do
-      {:error, :not_found} ->
-        conn |> put_status(404) |> json(%{error: %{code: 404, message: "not found"}})
-
-      {:ok, report} ->
-        conn |> put_status(:created) |> json(%{data: report_json(report)})
-
-      {:error, %Ecto.Changeset{}} ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{error: %{code: 422, message: "invalid"}})
+    with {:ok, report} <- Reports.report_message(message_id, user_id, params["reason"]) do
+      conn |> put_status(:created) |> json(%{data: report_json(report)})
     end
   end
 

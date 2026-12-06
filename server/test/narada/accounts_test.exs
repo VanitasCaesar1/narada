@@ -112,9 +112,9 @@ defmodule Narada.AccountsTest do
     end
 
     test "an unknown user is not found" do
-      assert {:error, :not_found} = Accounts.suspend(Ecto.UUID.generate())
-      assert {:error, :not_found} = Accounts.unsuspend(Ecto.UUID.generate())
-      assert {:error, :not_found} = Accounts.suspend("not-a-uuid")
+      assert {:error, :user_not_found} = Accounts.suspend(Ecto.UUID.generate())
+      assert {:error, :user_not_found} = Accounts.unsuspend(Ecto.UUID.generate())
+      assert {:error, :user_not_found} = Accounts.suspend("not-a-uuid")
       refute Accounts.suspended?(Ecto.UUID.generate())
     end
   end

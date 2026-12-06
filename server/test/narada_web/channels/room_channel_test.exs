@@ -27,8 +27,14 @@ defmodule NaradaWeb.RoomChannelTest do
     stranger = Ecto.UUID.generate()
     {:ok, socket} = connect(UserSocket, %{}, socket_params(stranger))
 
-    assert {:error, %{reason: "unauthorized"}} =
-             subscribe_and_join(socket, "room:#{room.id}", %{})
+    assert {:error, error} = subscribe_and_join(socket, "room:#{room.id}", %{})
+    assert %{"code" => "room_not_found", "status" => 404, "details" => %{}} = wire(error)
+  end
+
+  test "a topic that is not a room id is room_not_found" do
+    {:ok, socket} = connect(UserSocket, %{}, socket_params(Ecto.UUID.generate()))
+    assert {:error, error} = subscribe_and_join(socket, "room:dm-key", %{})
+    assert %{"code" => "room_not_found"} = wire(error)
   end
 
   test "join returns v1 ledger high-water, floor, and read metadata", %{
@@ -129,7 +135,10 @@ defmodule NaradaWeb.RoomChannelTest do
         "reply_to_id" => target.id
       })
 
-    assert_reply reply_ref, :error, %{reason: "invalid_reply"}, 5_000
+    assert_reply reply_ref, :error, reply_error, 5_000
+
+    assert %{"code" => "invalid_request", "details" => %{"reason" => "invalid_reply"}} =
+             wire(reply_error)
 
     commands = [
       {"message:edit", %{"message_id" => target.id, "body" => "changed"}},
@@ -140,7 +149,8 @@ defmodule NaradaWeb.RoomChannelTest do
 
     Enum.each(commands, fn {event, payload} ->
       ref = push(socket, event, payload)
-      assert_reply ref, :error, %{reason: "not_found"}, 5_000
+      assert_reply ref, :error, error, 5_000
+      assert %{"code" => "message_not_found", "status" => 404} = wire(error)
     end)
 
     unchanged = Repo.get!(Message, target.id)
@@ -163,20 +173,22 @@ defmodule NaradaWeb.RoomChannelTest do
     flush_presence()
 
     commands = [
-      {"message:send", []},
-      {"message:edit", %{"message_id" => "bad"}},
-      {"message:delete", %{"message_id" => "bad"}},
-      {"message:hide", %{"message_id" => "bad"}},
-      {"reaction:toggle", %{"message_id" => "bad"}},
-      {"receipt:delivered", %{"message_id" => "bad"}},
-      {"receipt:read", %{}},
-      {"typing", %{"typing" => "yes"}},
-      {"unknown:command", %{}}
+      {"message:send", [], "invalid_request", "invalid_payload"},
+      {"message:edit", %{"message_id" => "bad"}, "message_not_found", nil},
+      {"message:delete", %{"message_id" => "bad"}, "message_not_found", nil},
+      {"message:hide", %{"message_id" => "bad"}, "message_not_found", nil},
+      {"reaction:toggle", %{"message_id" => "bad"}, "message_not_found", nil},
+      {"receipt:delivered", %{"message_id" => "bad"}, "message_not_found", nil},
+      {"receipt:read", %{}, "message_not_found", nil},
+      {"typing", %{"typing" => "yes"}, "invalid_request", "invalid_payload"},
+      {"unknown:command", %{}, "invalid_request", "unknown_event"}
     ]
 
-    Enum.each(commands, fn {event, payload} ->
+    Enum.each(commands, fn {event, payload, code, reason} ->
       ref = push(socket, event, payload)
-      assert_reply ref, :error, %{reason: "invalid_payload"}, 5_000
+      assert_reply ref, :error, error, 5_000
+      assert %{"code" => ^code, "details" => details} = wire(error)
+      assert details["reason"] == reason
     end)
 
     valid_ref = push(socket, "message:send", %{"body" => "still connected"})
@@ -235,7 +247,7 @@ defmodule NaradaWeb.RoomChannelTest do
       %{socket: socket, message: message, peer: u2}
     end
 
-    test "a frozen room answers every write with frozen", %{
+    test "a frozen room answers every write with room_frozen", %{
       socket: socket,
       room: room,
       message: message
@@ -243,7 +255,7 @@ defmodule NaradaWeb.RoomChannelTest do
       freeze_room!(room)
 
       for {s, event, payload} <- all_writes(socket, message),
-          do: assert_reason(s, event, payload, "frozen")
+          do: assert_reason(s, event, payload, "room_frozen")
     end
 
     test "a blocked member gets send_blocked", %{
@@ -261,12 +273,16 @@ defmodule NaradaWeb.RoomChannelTest do
           do: assert_reason(s, event, payload, "send_blocked")
     end
 
-    test "a room past send_until gets expired", %{socket: socket, room: room, message: message} do
+    test "a room past send_until gets send_window_closed", %{
+      socket: socket,
+      room: room,
+      message: message
+    } do
       past = DateTime.add(DateTime.utc_now(), -60, :second)
       room |> Ecto.Changeset.change(send_until: past) |> Repo.update!()
 
       for {s, event, payload} <- all_writes(socket, message),
-          do: assert_reason(s, event, payload, "expired")
+          do: assert_reason(s, event, payload, "send_window_closed")
     end
 
     test "a permission the profile lacks gets not_permitted", %{socket: socket, message: message} do
@@ -299,9 +315,10 @@ defmodule NaradaWeb.RoomChannelTest do
     end
   end
 
-  defp assert_reason(socket, event, payload, reason) do
+  defp assert_reason(socket, event, payload, code) do
     ref = push(socket, event, payload)
-    assert_reply ref, :error, %{reason: ^reason}, 5_000
+    assert_reply ref, :error, error, 5_000
+    assert %{"code" => ^code, "status" => 403} = wire(error)
   end
 
   defp all_writes(socket, message) do

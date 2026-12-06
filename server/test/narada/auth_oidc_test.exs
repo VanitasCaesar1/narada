@@ -289,7 +289,7 @@ defmodule Narada.AuthOidcTest do
 
       assert conn.status == 503
 
-      assert %{"error" => %{"code" => 503, "message" => "auth_unavailable"}} =
+      assert %{"error" => %{"code" => "auth_unavailable", "status" => 503}} =
                Jason.decode!(conn.resp_body)
     end
   end

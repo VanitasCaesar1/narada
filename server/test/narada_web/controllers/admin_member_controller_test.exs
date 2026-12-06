@@ -33,7 +33,7 @@ defmodule NaradaWeb.Admin.MemberControllerTest do
 
   defp direct, do: make_room("direct", [%{"subject" => "a"}, %{"subject" => "b"}])
 
-  defp fields(response), do: response["error"]["details"]["fields"]
+  defp fields(response), do: fields_by_name(response["error"]["details"]["fields"])
 
   defp events(room_id, type) do
     Repo.all(

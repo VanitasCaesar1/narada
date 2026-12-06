@@ -1,35 +1,80 @@
 defmodule NaradaWeb.ErrorJSON do
   @moduledoc """
-  This module is invoked by your endpoint in case of errors on JSON requests.
+  The error object, for HTTP and for channel replies:
 
-  See config/config.exs.
+      {"code": "room_frozen", "message": "The room is read-only.", "status": 403, "details": {}}
+
+  HTTP bodies wrap it as `{"error": <object>}`; channel replies and join errors are the object
+  itself. `code`, `message` and `status` come from `NaradaWeb.ErrorCodes`. Phoenix renders
+  its own errors (unknown route, unparsable body, exceptions) through `render/2`.
   """
 
-  # If you want to customize a particular status code,
-  # you may add your own clauses, such as:
-  #
-  # def render("500.json", _assigns) do
-  #   %{errors: %{detail: "Internal Server Error"}}
-  # end
+  import Plug.Conn, only: [put_resp_header: 3, put_status: 2]
 
-  # By default, Phoenix returns the status message from
-  # the template name. For example, "404.json" becomes
-  # "Not Found".
-  @doc """
-  The `/admin/v1` error envelope for a catalog code (see `NaradaWeb.ErrorCodes`):
-  `{"error": {"code": "<code>", "message": "<English>", "details": {...}}}`.
-  """
-  def envelope(code, details \\ %{}) when is_atom(code) and is_map(details) do
+  alias NaradaWeb.ErrorCodes
+
+  @doc "The error object of a catalog code with `details`."
+  @spec error(atom(), map()) :: map()
+  def error(code, details \\ %{}) when is_atom(code) and is_map(details) do
     %{
-      error: %{
-        code: Atom.to_string(code),
-        message: NaradaWeb.ErrorCodes.message(code),
-        details: details
-      }
+      code: Atom.to_string(code),
+      message: ErrorCodes.message(code),
+      status: ErrorCodes.status(code),
+      details: details
     }
   end
 
+  @doc "The error object for a domain reason, through `NaradaWeb.ErrorCodes.from_reason/1`."
+  @spec from_reason(term()) :: map()
+  def from_reason(reason) do
+    {code, details} = ErrorCodes.from_reason(reason)
+    error(code, details)
+  end
+
+  @doc """
+  Sends the error of `code` as the HTTP response. A `details.retry_after` also sets the
+  `Retry-After` header. It does not halt the connection.
+  """
+  @spec respond(Plug.Conn.t(), atom(), map()) :: Plug.Conn.t()
+  def respond(conn, code, details \\ %{}) do
+    conn =
+      case details do
+        %{retry_after: seconds} ->
+          put_resp_header(conn, "retry-after", Integer.to_string(seconds))
+
+        _ ->
+          conn
+      end
+
+    conn
+    |> put_status(ErrorCodes.status(code))
+    |> Phoenix.Controller.json(%{error: error(code, details)})
+  end
+
+  @doc """
+  Renders an error Phoenix raised, from its template name such as `"404.json"`: 404 is
+  `not_found`, 406 `not_acceptable`, 413 `payload_too_large`, any other 4xx `invalid_request`
+  and anything else `internal`. The body's `status` is the status of the response.
+  """
   def render(template, _assigns) do
-    %{errors: %{detail: Phoenix.Controller.status_message_from_template(template)}}
+    status = template_status(template)
+
+    code =
+      case status do
+        404 -> :not_found
+        406 -> :not_acceptable
+        413 -> :payload_too_large
+        status when status in 400..499 -> :invalid_request
+        _ -> :internal
+      end
+
+    %{error: %{error(code) | status: status}}
+  end
+
+  defp template_status(template) do
+    case template |> String.split(".") |> hd() |> Integer.parse() do
+      {status, ""} when status in 100..599 -> status
+      _ -> 500
+    end
   end
 end

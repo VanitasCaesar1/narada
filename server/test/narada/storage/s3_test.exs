@@ -88,7 +88,7 @@ defmodule Narada.Storage.S3Test do
 
     test "404 is not_found, 503 and a timeout are errors" do
       stub(&Plug.Conn.send_resp(&1, 404, ""))
-      assert {:error, :not_found} = S3.head(@key)
+      assert {:error, :object_missing} = S3.head(@key)
 
       stub(&Plug.Conn.send_resp(&1, 503, ""))
       assert {:error, {:http_status, 503}} = S3.head(@key)

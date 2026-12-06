@@ -5,9 +5,10 @@ defmodule NaradaWeb.Plugs.RateLimit do
 
       plug NaradaWeb.Plugs.RateLimit, [action: :send] when action in [:send_message]
 
-  A limited request gets 429 in the client error shape, with `retry-after: 60`.
+  A limited request gets 429 `rate_limited`, with `Retry-After` and `details.retry_after` set to
+  the seconds left in the current window (`Narada.RateLimit.retry_after/0`).
   """
-  import Plug.Conn
+  import Plug.Conn, only: [halt: 1]
 
   def init(opts) do
     action = Keyword.fetch!(opts, :action)
@@ -25,11 +26,8 @@ defmodule NaradaWeb.Plugs.RateLimit do
         conn
 
       {:error, :rate_limited} ->
-        conn
-        |> put_resp_header("retry-after", "60")
-        |> put_resp_content_type("application/json")
-        |> send_resp(429, Jason.encode!(%{error: %{code: 429, message: "rate_limited"}}))
-        |> halt()
+        {code, details} = NaradaWeb.ErrorCodes.from_reason(:rate_limited)
+        conn |> NaradaWeb.ErrorJSON.respond(code, details) |> halt()
     end
   end
 

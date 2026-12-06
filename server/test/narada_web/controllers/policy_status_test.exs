@@ -10,14 +10,20 @@ defmodule NaradaWeb.PolicyStatusTest do
   alias Narada.{Attachments, Chat, Repo, TestToken}
   alias Narada.Chat.{Message, RoomMember}
 
-  @write_reasons ~w(not_permitted expired send_blocked frozen)
+  # scenario name => the error code it must answer
+  @write_reasons %{
+    "not_permitted" => "not_permitted",
+    "expired" => "send_window_closed",
+    "send_blocked" => "send_blocked",
+    "frozen" => "room_frozen"
+  }
 
   describe "write actions answer 403 with the reason name" do
     test "send" do
-      for reason <- @write_reasons do
+      for {reason, code} <- @write_reasons do
         %{conn: conn, room: room} = scenario(reason)
 
-        assert %{"error" => %{"code" => 403, "message" => ^reason}} =
+        assert %{"error" => %{"code" => ^code, "status" => 403}} =
                  conn
                  |> post("/api/v1/rooms/#{room.id}/messages", %{"body" => "x"})
                  |> json_response(403)
@@ -25,7 +31,7 @@ defmodule NaradaWeb.PolicyStatusTest do
     end
 
     test "edit, delete and reaction (mutation_error)" do
-      for reason <- @write_reasons do
+      for {reason, code} <- @write_reasons do
         %{conn: conn, room: room, message: message} = scenario(reason)
         base = "/api/v1/rooms/#{room.id}/messages/#{message.id}"
 
@@ -35,7 +41,7 @@ defmodule NaradaWeb.PolicyStatusTest do
             "expected_revision" => 1,
             "operation_id" => Ecto.UUID.generate()
           }),
-          reason
+          code
         )
 
         assert_forbidden(
@@ -43,7 +49,7 @@ defmodule NaradaWeb.PolicyStatusTest do
             "expected_revision" => 1,
             "operation_id" => Ecto.UUID.generate()
           }),
-          reason
+          code
         )
 
         assert_forbidden(
@@ -52,26 +58,26 @@ defmodule NaradaWeb.PolicyStatusTest do
             "present" => true,
             "operation_id" => Ecto.UUID.generate()
           }),
-          reason
+          code
         )
       end
     end
 
     test "upload allocation (AttachmentController)" do
-      for reason <- @write_reasons do
+      for {reason, code} <- @write_reasons do
         %{conn: conn, room: room} = scenario(reason)
 
         assert_forbidden(
           post(conn, "/api/v1/rooms/#{room.id}/uploads", %{"files" => [file_attrs()]}),
-          reason
+          code
         )
       end
     end
 
     test "attachment delete (AttachmentController)" do
-      for reason <- @write_reasons do
+      for {reason, code} <- @write_reasons do
         %{conn: conn, attachment: attachment} = attachment_scenario(reason)
-        assert_forbidden(delete(conn, "/api/v1/attachments/#{attachment.id}"), reason)
+        assert_forbidden(delete(conn, "/api/v1/attachments/#{attachment.id}"), code)
       end
     end
   end
@@ -114,7 +120,7 @@ defmodule NaradaWeb.PolicyStatusTest do
   end
 
   describe "group member removal" do
-    test "a member without the permission gets 403 not_permitted, a stranger 403 forbidden" do
+    test "a member without the permission gets 403 not_permitted, a stranger 404 room_not_found" do
       admin = Ecto.UUID.generate()
       member = Ecto.UUID.generate()
       other = Ecto.UUID.generate()
@@ -125,9 +131,10 @@ defmodule NaradaWeb.PolicyStatusTest do
         "not_permitted"
       )
 
-      assert_forbidden(
+      assert_status(
         delete(authed(Ecto.UUID.generate()), "/api/groups/#{room.id}/members/#{other}"),
-        "forbidden"
+        404,
+        "room_not_found"
       )
 
       assert %{"ok" => true} =
@@ -136,37 +143,37 @@ defmodule NaradaWeb.PolicyStatusTest do
                |> json_response(200)
     end
 
-    test "a direct room is 422 not_a_group ahead of Policy" do
+    test "a direct room is 409 direct_members_fixed ahead of Policy" do
       user = Ecto.UUID.generate()
       peer = Ecto.UUID.generate()
       room = direct_room_fixture(user, peer)
 
-      assert %{"error" => %{"code" => 422}} =
+      assert %{"error" => %{"code" => "direct_members_fixed"}} =
                authed(user)
                |> delete("/api/groups/#{room.id}/members/#{peer}")
-               |> json_response(422)
+               |> json_response(409)
     end
   end
 
   describe "message rules keep their own statuses" do
-    test "already_deleted, too_old and managed are 422 on edit and delete" do
+    test "message_deleted and system_message are 422, the windows are 403" do
       %{conn: conn, room: room, message: message} = scenario(nil)
       base = "/api/v1/rooms/#{room.id}/messages/#{message.id}"
 
       assert conn |> delete(base, op(1)) |> json_response(200)
-      assert_status(delete(conn, base, op(1)), 422, "already_deleted")
-      assert_status(patch(conn, base, Map.put(op(1), "body", "back")), 422, "already_deleted")
+      assert_status(delete(conn, base, op(1)), 422, "message_deleted")
+      assert_status(patch(conn, base, Map.put(op(1), "body", "back")), 422, "message_deleted")
 
       %{conn: conn, room: room, message: message} = scenario(nil)
       base = "/api/v1/rooms/#{room.id}/messages/#{message.id}"
       age!(message, 3601)
 
-      assert_status(delete(conn, base, op(1)), 422, "too_old")
+      assert_status(delete(conn, base, op(1)), 403, "delete_window_closed")
 
       assert_status(
         patch(conn, base, Map.put(op(1), "body", "late")),
-        422,
-        "too_old"
+        403,
+        "edit_window_closed"
       )
 
       %{conn: conn, room: room, user: user} = scenario(nil)
@@ -181,14 +188,18 @@ defmodule NaradaWeb.PolicyStatusTest do
           Map.put(op(1), "body", "z")
         ),
         422,
-        "managed"
+        "system_message"
       )
     end
 
-    test "too_old is 403 on attachment delete" do
+    test "delete_window_closed is 403 on attachment delete" do
       %{conn: conn, attachment: attachment, message: message} = attachment_scenario(nil)
       age!(message, 3601)
-      assert_forbidden(delete(conn, "/api/v1/attachments/#{attachment.id}"), "too_old")
+
+      assert_forbidden(
+        delete(conn, "/api/v1/attachments/#{attachment.id}"),
+        "delete_window_closed"
+      )
     end
   end
 
@@ -197,11 +208,10 @@ defmodule NaradaWeb.PolicyStatusTest do
   defp op(revision),
     do: %{"expected_revision" => revision, "operation_id" => Ecto.UUID.generate()}
 
-  defp assert_forbidden(conn, message), do: assert_status(conn, 403, message)
+  defp assert_forbidden(conn, code), do: assert_status(conn, 403, code)
 
-  defp assert_status(conn, status, message) do
-    assert %{"error" => %{"code" => ^status, "message" => ^message}} =
-             json_response(conn, status)
+  defp assert_status(conn, status, code) do
+    assert %{"error" => %{"code" => ^code, "status" => ^status}} = json_response(conn, status)
   end
 
   defp authed(user_id) do

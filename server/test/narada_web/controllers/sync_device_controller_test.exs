@@ -34,6 +34,39 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
     assert incremental["next_cursor"] != full["next_cursor"]
   end
 
+  test "every unusable sync cursor is 409 sync_cursor_expired with empty details", context do
+    salt = "user sync v1"
+    sign = fn payload, opts -> Phoenix.Token.sign(NaradaWeb.Endpoint, salt, payload, opts) end
+    month = 31 * 24 * 60 * 60
+
+    cursors = [
+      expired: sign.({context.user_id, 0}, signed_at: System.system_time(:second) - month),
+      tampered: sign.({context.user_id, 0}, []) <> "x",
+      foreign: sign.({context.peer_id, 0}, []),
+      above_high_water: sign.({context.user_id, 10_000}, []),
+      garbage: "not-a-cursor"
+    ]
+
+    for {name, cursor} <- cursors do
+      body = context.conn |> get("/api/v1/sync", %{"cursor" => cursor}) |> json_response(409)
+
+      assert %{"code" => "sync_cursor_expired", "status" => 409, "details" => details} =
+               body["error"]
+
+      assert details == %{}, "#{name}"
+    end
+  end
+
+  test "a cursor that is not a string is invalid_request", context do
+    body =
+      context.conn
+      |> get("/api/v1/sync", %{"cursor" => ["a"]})
+      |> json_response(400)
+
+    assert %{"code" => "invalid_request", "details" => %{"reason" => "invalid_cursor"}} =
+             body["error"]
+  end
+
   test "registers, checkpoints, lists, and revokes the current installation", context do
     installation_id = Ecto.UUID.generate()
 
@@ -104,7 +137,7 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
                installation_id: installation_id
              )
 
-    assert %{"error" => %{"code" => 403, "message" => "device_revoked"}} =
+    assert %{"error" => %{"code" => "device_revoked", "status" => 403}} =
              register.(context.conn, installation_id, %{"push_token" => "tok-2"})
              |> json_response(403)
 
@@ -137,7 +170,12 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
 
   test "platform rejects uppercase, empty, too long and invalid characters", context do
     for platform <- ["MacOS", "", String.duplicate("a", 33), "mac os", "linux!", "ios\n"] do
-      assert %{"error" => %{"code" => 422, "message" => "invalid", "fields" => ["platform"]}} =
+      assert %{
+               "error" => %{
+                 "code" => "validation_failed",
+                 "details" => %{"fields" => [%{"field" => "platform"}]}
+               }
+             } =
                context.conn
                |> recycle()
                |> put_req_header("authorization", "Bearer #{TestToken.sign(context.user_id)}")

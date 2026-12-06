@@ -36,4 +36,7 @@ defmodule NaradaWeb.ConnCase do
     Narada.DataCase.setup_sandbox(tags)
     {:ok, conn: Phoenix.ConnTest.build_conn()}
   end
+
+  @doc "The `details.fields` list of a validation error as `%{field => [messages]}`."
+  def fields_by_name(fields), do: Enum.group_by(fields, & &1["field"], & &1["message"])
 end

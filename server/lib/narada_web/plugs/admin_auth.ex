@@ -9,7 +9,7 @@ defmodule NaradaWeb.Plugs.AdminAuth do
 
   A match assigns `:admin_key_id` and adds it to the Logger metadata. With no
   configured keys, every request gets 401, and a warning is logged once.
-  Failures use the `/admin/v1` error envelope.
+  A failure is 401 `unauthorized` in the error object.
   """
   import Plug.Conn
 
@@ -25,10 +25,7 @@ defmodule NaradaWeb.Plugs.AdminAuth do
 
     case key_id(conn, keys) do
       nil ->
-        conn
-        |> put_status(401)
-        |> Phoenix.Controller.json(NaradaWeb.ErrorJSON.envelope(:unauthorized))
-        |> halt()
+        conn |> NaradaWeb.ErrorJSON.respond(:unauthorized) |> halt()
 
       id ->
         Logger.metadata(admin_key_id: id)

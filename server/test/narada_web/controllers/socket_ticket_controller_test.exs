@@ -61,9 +61,8 @@ defmodule NaradaWeb.SocketTicketControllerTest do
   test "does not issue for another user's device", context do
     conn = post(context.conn, "/api/v1/socket-ticket", %{"device_id" => context.other_device.id})
 
-    assert json_response(conn, 403) == %{
-             "error" => %{"code" => 403, "message" => "forbidden"}
-           }
+    assert %{"error" => %{"code" => "device_revoked", "status" => 403}} =
+             json_response(conn, 403)
   end
 
   test "does not issue for a revoked device", context do
@@ -71,9 +70,8 @@ defmodule NaradaWeb.SocketTicketControllerTest do
 
     conn = post(context.conn, "/api/v1/socket-ticket", %{"device_id" => context.device.id})
 
-    assert json_response(conn, 403) == %{
-             "error" => %{"code" => 403, "message" => "forbidden"}
-           }
+    assert %{"error" => %{"code" => "device_revoked", "status" => 403}} =
+             json_response(conn, 403)
   end
 
   test "does not issue for a suspended user", context do
@@ -81,8 +79,7 @@ defmodule NaradaWeb.SocketTicketControllerTest do
 
     conn = post(context.conn, "/api/v1/socket-ticket", %{"device_id" => context.device.id})
 
-    assert json_response(conn, 403) == %{
-             "error" => %{"code" => 403, "message" => "account_suspended"}
-           }
+    assert %{"error" => %{"code" => "account_suspended", "status" => 403}} =
+             json_response(conn, 403)
   end
 end

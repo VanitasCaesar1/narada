@@ -44,7 +44,7 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
     Enum.find(members, &(&1["subject"] == subject))["user_id"]
   end
 
-  defp fields(response), do: response["error"]["details"]["fields"]
+  defp fields(response), do: fields_by_name(response["error"]["details"]["fields"])
 
   test "an upsert is idempotent: 201 on create, 200 after" do
     k = key()

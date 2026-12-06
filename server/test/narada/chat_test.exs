@@ -53,12 +53,12 @@ defmodule Narada.ChatTest do
 
     room = room_fixture(%{kind: "group"}, members)
 
-    assert {:error, :member_limit} =
+    assert {:error, {:member_limit, 100}} =
              Chat.ensure_member(room, %{user_id: Ecto.UUID.generate(), role: "member"})
   end
 
   test "non-member cannot list", %{room: room} do
-    assert {:error, :forbidden} = Ledger.history(room.id, Ecto.UUID.generate())
+    assert {:error, :not_member} = Ledger.history(room.id, Ecto.UUID.generate())
   end
 
   test "send persists and a frozen room rejects", %{room: room, u1: u1} do
@@ -66,7 +66,7 @@ defmodule Narada.ChatTest do
     assert msg.body == "hello"
 
     frozen = freeze_room!(room)
-    assert {:error, :frozen} = Chat.send_message(frozen.id, u1, %{body: "nope"})
+    assert {:error, :room_frozen} = Chat.send_message(frozen.id, u1, %{body: "nope"})
   end
 
   test "send is refused for a blocked member and after send_until", %{
@@ -80,7 +80,7 @@ defmodule Narada.ChatTest do
 
     past = DateTime.add(DateTime.utc_now(), -60, :second)
     room |> Ecto.Changeset.change(send_until: past) |> Repo.update!()
-    assert {:error, :expired} = Chat.send_message(room.id, u2, %{body: "too late"})
+    assert {:error, :send_window_closed} = Chat.send_message(room.id, u2, %{body: "too late"})
 
     future = DateTime.add(DateTime.utc_now(), 3600, :second)
     room |> Ecto.Changeset.change(send_until: future) |> Repo.update!()
@@ -136,7 +136,7 @@ defmodule Narada.ChatTest do
     assert {:ok, _} = Chat.remove_member(group.id, u1, outsider)
     refute Chat.member?(group.id, outsider)
     assert {:error, :not_permitted} = Chat.remove_member(group.id, u2, u1)
-    assert {:error, :forbidden} = Chat.remove_member(group.id, Ecto.UUID.generate(), u1)
+    assert {:error, :not_member} = Chat.remove_member(group.id, Ecto.UUID.generate(), u1)
   end
 
   test "admin removal takes any member with a free-form reason and is idempotent", %{
@@ -202,7 +202,7 @@ defmodule Narada.ChatTest do
   end
 
   test "public send rejects server-managed message fields", %{room: room, u1: u1} do
-    assert {:error, :managed_message} =
+    assert {:error, :reserved_type} =
              Chat.send_message(room.id, u1, %{body: "system", type: "system", silent: true})
   end
 
@@ -233,7 +233,7 @@ defmodule Narada.ChatTest do
       |> Chat.message_multi(:message, room, u1, %{body: "stale"})
       |> Repo.transaction()
 
-    assert {:error, {:message, :ledger}, :frozen, _changes} = result
+    assert {:error, {:message, :ledger}, :room_frozen, _changes} = result
     refute Repo.get_by(Narada.Chat.Message, body: "stale")
   end
 
@@ -247,7 +247,7 @@ defmodule Narada.ChatTest do
     freeze_room!(room)
     assert {:ok, again} = Chat.send_message(room.id, u1, attrs)
     assert again.id == first.id
-    assert {:error, :frozen} = Chat.send_message(room.id, u1, %{body: "new"})
+    assert {:error, :room_frozen} = Chat.send_message(room.id, u1, %{body: "new"})
   end
 
   test "a member can hide a message in a frozen room", %{room: room, u1: u1, u2: u2} do
@@ -267,7 +267,7 @@ defmodule Narada.ChatTest do
     {:ok, msg} = Chat.send_message(room.id, u1, %{body: "to hide"})
     outsider = Ecto.UUID.generate()
     freeze_room!(room)
-    assert {:error, :forbidden} = Chat.hide_message(msg.id, outsider, room.id)
+    assert {:error, :not_member} = Chat.hide_message(msg.id, outsider, room.id)
   end
 
   test "a non-silent system message from the system user raises unread_count", %{
@@ -395,7 +395,7 @@ defmodule Narada.ChatTest do
   } do
     put_policy_overrides(%{"direct" => %{"member" => %{"hide_room" => false}}})
     assert {:error, :not_permitted} = Chat.hide_room(room.id, u1)
-    assert {:error, :forbidden} = Chat.hide_room(room.id, Ecto.UUID.generate())
+    assert {:error, :not_member} = Chat.hide_room(room.id, Ecto.UUID.generate())
     put_policy_overrides(%{})
 
     dm =
@@ -519,7 +519,7 @@ defmodule Narada.ChatTest do
       set: [inserted_at: DateTime.add(DateTime.utc_now(), -3601, :second)]
     )
 
-    assert {:error, :too_old} = Chat.delete_message(old.id, u1, room.id)
+    assert {:error, :delete_window_closed} = Chat.delete_message(old.id, u1, room.id)
     assert {:ok, _} = Chat.hide_message(old.id, u1, room.id)
     assert {:ok, listed} = Ledger.history(room.id, u1)
     refute Enum.any?(listed.data, &(&1.id == old.id))
@@ -537,7 +537,7 @@ defmodule Narada.ChatTest do
       set: [inserted_at: DateTime.add(DateTime.utc_now(), -901, :second)]
     )
 
-    assert {:error, :too_old} = Chat.edit_message(message.id, u1, room.id, "late edit")
+    assert {:error, :edit_window_closed} = Chat.edit_message(message.id, u1, room.id, "late edit")
     assert Repo.get!(Narada.Chat.Message, message.id).body == "original"
   end
 
@@ -547,22 +547,22 @@ defmodule Narada.ChatTest do
     {:ok, member_message} = Chat.send_message(group.id, u2, %{body: "member message"})
     assert {:ok, _} = Chat.remove_member(group.id, u1, u2)
 
-    assert {:error, :forbidden} =
+    assert {:error, :not_member} =
              Chat.edit_message(member_message.id, u2, group.id, "former member")
 
-    assert {:error, :forbidden} = Chat.delete_message(member_message.id, u2, group.id)
-    assert {:error, :forbidden} = Chat.hide_message(member_message.id, u2, group.id)
-    assert {:error, :forbidden} = Chat.toggle_reaction(member_message.id, u2, "👍", group.id)
+    assert {:error, :not_member} = Chat.delete_message(member_message.id, u2, group.id)
+    assert {:error, :not_member} = Chat.hide_message(member_message.id, u2, group.id)
+    assert {:error, :not_member} = Chat.toggle_reaction(member_message.id, u2, "👍", group.id)
 
     dm = direct_room_fixture(u1, u2)
 
     {:ok, frozen_message} = Chat.send_message(dm.id, u1, %{body: "before freeze"})
     freeze_room!(dm)
 
-    assert {:error, :frozen} = Chat.edit_message(frozen_message.id, u1, dm.id, "blocked")
-    assert {:error, :frozen} = Chat.delete_message(frozen_message.id, u1, dm.id)
+    assert {:error, :room_frozen} = Chat.edit_message(frozen_message.id, u1, dm.id, "blocked")
+    assert {:error, :room_frozen} = Chat.delete_message(frozen_message.id, u1, dm.id)
     assert {:ok, _} = Chat.hide_message(frozen_message.id, u1, dm.id)
-    assert {:error, :frozen} = Chat.toggle_reaction(frozen_message.id, u1, "👍", dm.id)
+    assert {:error, :room_frozen} = Chat.toggle_reaction(frozen_message.id, u1, "👍", dm.id)
   end
 
   test "deleted messages reject further mutation and remain tombstones", %{u1: u1, u2: u2} do
@@ -573,10 +573,10 @@ defmodule Narada.ChatTest do
     assert tombstone.deleted_at
     assert is_nil(tombstone.body)
 
-    assert {:error, :already_deleted} = Chat.edit_message(message.id, u1, room.id, "restore")
-    assert {:error, :already_deleted} = Chat.delete_message(message.id, u1, room.id)
-    assert {:error, :already_deleted} = Chat.hide_message(message.id, u2, room.id)
-    assert {:error, :already_deleted} = Chat.toggle_reaction(message.id, u2, "👍", room.id)
+    assert {:error, :message_deleted} = Chat.edit_message(message.id, u1, room.id, "restore")
+    assert {:error, :message_deleted} = Chat.delete_message(message.id, u1, room.id)
+    assert {:error, :message_deleted} = Chat.hide_message(message.id, u2, room.id)
+    assert {:error, :message_deleted} = Chat.toggle_reaction(message.id, u2, "👍", room.id)
     assert Repo.get!(Narada.Chat.Message, message.id)
   end
 
@@ -628,7 +628,7 @@ defmodule Narada.ChatTest do
 
     assert Enum.map(literal_hits, & &1.id) == [visible.id]
 
-    assert {:error, :forbidden} =
+    assert {:error, :not_member} =
              Chat.search_messages_v1(room.id, Ecto.UUID.generate(), query: "needle")
   end
 

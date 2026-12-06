@@ -20,8 +20,8 @@ defmodule NaradaWeb.InboxChannelTest do
   end
 
   test "only the authenticated user's topic can be joined", %{socket: socket} do
-    assert {:error, %{reason: "unauthorized"}} =
-             subscribe_and_join(socket, "inbox:#{Ecto.UUID.generate()}", %{})
+    assert {:error, error} = subscribe_and_join(socket, "inbox:#{Ecto.UUID.generate()}", %{})
+    assert %{"code" => "forbidden", "status" => 403} = wire(error)
   end
 
   test "subscribers receive compact message and read updates", context do

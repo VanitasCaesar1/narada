@@ -127,7 +127,7 @@ defmodule Narada.LedgerTest do
       assert tombstone.custom == %{}
       assert tombstone.deleted_at
 
-      assert {:error, :already_deleted} =
+      assert {:error, :message_deleted} =
                Chat.edit_message(
                  message.id,
                  sender_id,

@@ -42,7 +42,7 @@ defmodule Narada.Sync do
     with {:ok, sequence} <- decode_cursor(cursor, user_id),
          state <- state(user_id),
          :ok <- check_floor(sequence, state),
-         true <- sequence <= state.high_water_sequence || :after_high_water do
+         true <- sequence <= state.high_water_sequence || {:error, :sync_cursor_expired} do
       limit = opts |> Keyword.get(:limit, @default_limit) |> max(1) |> min(@max_limit)
 
       rows =
@@ -67,9 +67,6 @@ defmodule Narada.Sync do
          high_water_sequence: state.high_water_sequence,
          floor_sequence: state.floor_sequence
        }}
-    else
-      :after_high_water -> {:error, :invalid_cursor}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -209,7 +206,7 @@ defmodule Narada.Sync do
   end
 
   defp check_floor(sequence, state) when sequence >= state.floor_sequence - 1, do: :ok
-  defp check_floor(_sequence, state), do: {:error, {:cursor_expired, state.floor_sequence}}
+  defp check_floor(_sequence, _state), do: {:error, :sync_cursor_expired}
 
   defp changed_rooms(events) do
     events
@@ -250,8 +247,8 @@ defmodule Narada.Sync do
   defp decode_cursor(cursor, user_id) do
     case Phoenix.Token.verify(NaradaWeb.Endpoint, @cursor_salt, cursor, max_age: @cursor_max_age) do
       {:ok, {^user_id, sequence}} when is_integer(sequence) and sequence >= 0 -> {:ok, sequence}
-      {:error, :expired} -> {:error, :cursor_expired}
-      _ -> {:error, :invalid_cursor}
+      # Expired, tampered with, issued to another user: the client starts over either way.
+      _ -> {:error, :sync_cursor_expired}
     end
   end
 end

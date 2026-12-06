@@ -12,7 +12,7 @@ defmodule Narada.Ledger.EventDispatcher do
     Repo.transaction(fn ->
       case Repo.one(from room in Room, where: room.id == ^room_id, lock: "FOR UPDATE") do
         nil ->
-          Repo.rollback(:not_found)
+          Repo.rollback(:object_missing)
 
         _room ->
           events =

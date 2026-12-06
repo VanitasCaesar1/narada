@@ -37,7 +37,7 @@ defmodule Narada.Attachments.DeletionWorker do
             {:error, :storage_unavailable}
         end
 
-      {:error, :not_found} ->
+      {:error, :attachment_not_found} ->
         {:cancel, "attachment_not_found"}
 
       {:error, :invalid_state} ->

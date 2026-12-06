@@ -1,47 +1,55 @@
 defmodule NaradaWeb.FallbackControllerTest do
   use NaradaWeb.ConnCase, async: true
 
+  @moduletag :capture_log
+
   alias NaradaWeb.ErrorCodes
   alias NaradaWeb.FallbackController
 
-  @catalog [
+  @admin_catalog [
     unauthorized: 401,
     token_mint_disabled: 403,
     room_not_found: 404,
     user_not_found: 404,
     kind_mismatch: 409,
     direct_members_fixed: 409,
-    member_limit: 409,
     last_admin: 409,
-    operation_conflict: 409,
     user_suspended: 409,
     validation_failed: 422,
+    operation_conflict: 422,
     sender_required: 422,
-    sender_not_member: 422,
-    internal: 500
+    sender_not_member: 422
   ]
 
-  defp call(conn, result) do
-    conn |> Phoenix.Controller.accepts(["json"]) |> FallbackController.call(result)
+  defp call(conn, result, path \\ "/admin/v1/x") do
+    %{conn | path_info: String.split(path, "/", trim: true)}
+    |> Phoenix.Controller.accepts(["json"])
+    |> FallbackController.call(result)
   end
 
-  test "ErrorCodes holds exactly the admin catalog" do
-    assert Enum.sort(ErrorCodes.codes()) == Enum.sort(Keyword.keys(@catalog))
-  end
-
-  test "every catalog code maps to its status and envelope", %{conn: conn} do
-    for {code, status} <- @catalog do
-      assert ErrorCodes.status(code) == status
+  test "every admin reason maps to its status and the error object", %{conn: conn} do
+    for {code, status} <- @admin_catalog, code not in [:unauthorized, :validation_failed] do
       conn = call(conn, {:error, code})
       assert conn.status == status
+      assert ErrorCodes.status(code) == status
 
-      assert %{"error" => %{"code" => name, "message" => message, "details" => %{}}} =
-               json_response(conn, status)
+      assert %{
+               "error" => %{
+                 "code" => name,
+                 "message" => message,
+                 "status" => ^status,
+                 "details" => %{}
+               }
+             } = json_response(conn, status)
 
       assert name == Atom.to_string(code)
       assert message == ErrorCodes.message(code)
-      assert is_binary(message) and message != ""
     end
+  end
+
+  test "admin-only reasons are internal on a client route", %{conn: conn} do
+    assert %{"error" => %{"code" => "internal", "status" => 500}} =
+             conn |> call({:error, :kind_mismatch}, "/api/v1/x") |> json_response(500)
   end
 
   test "an unknown reason is internal", %{conn: conn} do
@@ -50,9 +58,11 @@ defmodule NaradaWeb.FallbackControllerTest do
 
     assert %{"error" => %{"code" => "internal"}} =
              conn |> call({:error, {:weird, 1}}) |> json_response(500)
+
+    assert %{"error" => %{"code" => "internal"}} = conn |> call(:nonsense) |> json_response(500)
   end
 
-  test "a changeset gives validation_failed with fields as field to a list of messages",
+  test "a changeset gives validation_failed with fields as a list of field, code, message, limit",
        %{conn: conn} do
     types = %{name: :string, age: :integer}
 
@@ -66,10 +76,15 @@ defmodule NaradaWeb.FallbackControllerTest do
 
     assert body["error"]["code"] == "validation_failed"
 
-    assert body["error"]["details"]["fields"] == %{
-             "name" => ["can't be blank"],
-             "age" => ["is invalid"]
-           }
+    assert body["error"]["details"]["fields"] == [
+             %{"field" => "age", "code" => "invalid", "message" => "is invalid", "limit" => nil},
+             %{
+               "field" => "name",
+               "code" => "required",
+               "message" => "can't be blank",
+               "limit" => nil
+             }
+           ]
 
     short =
       {%{}, types}
@@ -78,9 +93,42 @@ defmodule NaradaWeb.FallbackControllerTest do
 
     assert %{
              "error" => %{
-               "details" => %{"fields" => %{"name" => ["should be at least 3 character(s)"]}}
+               "details" => %{
+                 "fields" => [
+                   %{
+                     "field" => "name",
+                     "code" => "too_short",
+                     "message" => "should be at least 3 character(s)",
+                     "limit" => 3
+                   }
+                 ]
+               }
              }
-           } =
-             conn |> call({:error, short}) |> json_response(422)
+           } = conn |> call({:error, short}) |> json_response(422)
+  end
+
+  test "field codes follow the validation metadata" do
+    types = %{a: :string, b: :string, c: :string, d: :string}
+
+    changeset =
+      {%{}, types}
+      |> Ecto.Changeset.cast(%{"a" => "toolong", "b" => "x", "c" => "zz", "d" => "q"}, [
+        :a,
+        :b,
+        :c,
+        :d
+      ])
+      |> Ecto.Changeset.validate_length(:a, max: 3)
+      |> Ecto.Changeset.validate_format(:b, ~r/^\d+$/)
+      |> Ecto.Changeset.validate_inclusion(:c, ["a"])
+      |> Ecto.Changeset.validate_exclusion(:d, ["q"])
+
+    assert ErrorCodes.changeset_fields(changeset) |> Map.new(&{&1.field, {&1.code, &1.limit}}) ==
+             %{
+               "a" => {"too_long", 3},
+               "b" => {"invalid_format", nil},
+               "c" => {"not_allowed", nil},
+               "d" => {"not_allowed", nil}
+             }
   end
 end

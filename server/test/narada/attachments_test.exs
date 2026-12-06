@@ -51,7 +51,7 @@ defmodule Narada.AttachmentsTest do
     assert download.size_bytes == 1_024
     assert %DateTime{} = download.expires_at
 
-    assert {:error, :not_found} =
+    assert {:error, :attachment_not_found} =
              Attachments.authorize_download(attachment.id, Ecto.UUID.generate())
 
     assert {:ok, deletion} = Attachments.delete_attachment(attachment.id, sender_id)
@@ -59,7 +59,8 @@ defmodule Narada.AttachmentsTest do
 
     assert_enqueued(worker: DeletionWorker, args: %{attachment_id: attachment.id})
 
-    assert {:error, :not_found} = Attachments.authorize_download(attachment.id, recipient_id)
+    assert {:error, :attachment_not_found} =
+             Attachments.authorize_download(attachment.id, recipient_id)
   end
 
   describe "allocate" do
@@ -129,13 +130,15 @@ defmodule Narada.AttachmentsTest do
       |> Ecto.Changeset.change(expires_at: DateTime.add(DateTime.utc_now(), -1, :hour))
       |> Repo.update!()
 
-      assert {:error, :invalid_state} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+      assert {:error, :upload_invalid_state} =
+               Attachments.complete(ctx.allocation.id, ctx.owner_id)
 
       expired
       |> Ecto.Changeset.change(state: "abandoned", expires_at: nil)
       |> Repo.update!()
 
-      assert {:error, :invalid_state} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+      assert {:error, :upload_invalid_state} =
+               Attachments.complete(ctx.allocation.id, ctx.owner_id)
     end
 
     test "a sweep between head and update is an invalid state", ctx do
@@ -149,7 +152,8 @@ defmodule Narada.AttachmentsTest do
         {:ok, %{size: 1_024, content_type: "application/pdf"}}
       end)
 
-      assert {:error, :invalid_state} = Attachments.complete(ctx.allocation.id, ctx.owner_id)
+      assert {:error, :upload_invalid_state} =
+               Attachments.complete(ctx.allocation.id, ctx.owner_id)
     end
 
     test "a size mismatch abandons the session and leaves a deletion job", ctx do
@@ -186,8 +190,11 @@ defmodule Narada.AttachmentsTest do
 
     test "another user's session is not found", ctx do
       :ok = Memory.put(ctx.allocation.storage_key, ctx.body, ctx.md5)
-      assert {:error, :not_found} = Attachments.complete(ctx.allocation.id, Ecto.UUID.generate())
-      assert {:error, :not_found} = Attachments.complete("nope", ctx.owner_id)
+
+      assert {:error, :upload_not_found} =
+               Attachments.complete(ctx.allocation.id, Ecto.UUID.generate())
+
+      assert {:error, :upload_not_found} = Attachments.complete("nope", ctx.owner_id)
       assert Repo.get!(UploadSession, ctx.allocation.id).state == "allocated"
     end
   end
@@ -267,7 +274,7 @@ defmodule Narada.AttachmentsTest do
     assert {:ok, [_allocation]} = Attachments.allocate(room.id, owner_id, [file_attrs()])
 
     room = freeze_room!(room)
-    assert {:error, :frozen} = Attachments.allocate(room.id, owner_id, [file_attrs()])
+    assert {:error, :room_frozen} = Attachments.allocate(room.id, owner_id, [file_attrs()])
   end
 
   test "attach requires an owned nondeleted message in the upload room" do
@@ -279,7 +286,7 @@ defmodule Narada.AttachmentsTest do
     allocation = verified_upload!(room.id, owner_id)
     {:ok, other_message} = Chat.send_message(room.id, other_id, %{body: "not yours"})
 
-    assert {:error, :not_found} =
+    assert {:error, :message_not_found} =
              Attachments.attach(
                other_message.id,
                owner_id,
@@ -290,7 +297,7 @@ defmodule Narada.AttachmentsTest do
     {:ok, own_message} = Chat.send_message(room.id, owner_id, %{body: "deleted"})
     own_message |> Message.changeset(%{deleted_at: DateTime.utc_now()}) |> Repo.update!()
 
-    assert {:error, :not_found} =
+    assert {:error, :message_not_found} =
              Attachments.attach(
                own_message.id,
                owner_id,
@@ -303,7 +310,7 @@ defmodule Narada.AttachmentsTest do
     other_allocation = verified_upload!(other_room.id, owner_id)
     {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "wrong room"})
 
-    assert {:error, :invalid_upload_session} =
+    assert {:error, :upload_invalid_state} =
              Attachments.attach(
                message.id,
                owner_id,
@@ -321,7 +328,7 @@ defmodule Narada.AttachmentsTest do
 
     freeze_room!(room)
 
-    assert {:error, :frozen} =
+    assert {:error, :room_frozen} =
              Attachments.attach(message.id, owner_id, [second.id], Ecto.UUID.generate())
   end
 

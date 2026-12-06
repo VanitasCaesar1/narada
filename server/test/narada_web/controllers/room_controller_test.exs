@@ -42,7 +42,7 @@ defmodule NaradaWeb.RoomControllerTest do
       })
       |> json_response(422)
 
-    assert conflict["error"]["message"] == "invalid"
+    assert conflict["error"]["code"] == "operation_conflict"
   end
 
   test "authenticated read endpoint marks a room message read", context do
@@ -96,9 +96,10 @@ defmodule NaradaWeb.RoomControllerTest do
     error =
       conn
       |> get("/api/v1/rooms/#{room.id}/history?after_sequence=4")
-      |> json_response(422)
+      |> json_response(409)
 
-    assert error["high_water_sequence"] == 3
+    assert error["error"]["code"] == "cursor_after_high_water"
+    assert error["error"]["details"] == %{"high_water_sequence" => 3}
   end
 
   test "room show carries kind and policy, and no type or flat capability keys", context do
@@ -157,7 +158,7 @@ defmodule NaradaWeb.RoomControllerTest do
       |> get("/api/v1/rooms/#{room.id}/history")
       |> json_response(401)
 
-    assert response["error"]["message"] == "unauthorized"
+    assert response["error"]["code"] == "unauthorized"
   end
 
   test "read endpoint rejects a message from another room", context do
@@ -174,9 +175,9 @@ defmodule NaradaWeb.RoomControllerTest do
     response =
       conn
       |> post("/api/rooms/#{room.id}/read", %{"message_id" => message.id})
-      |> json_response(403)
+      |> json_response(404)
 
-    assert response["error"]["message"] == "forbidden"
+    assert response["error"]["code"] == "message_not_found"
   end
 
   test "read endpoint requires authentication", %{room: room} do
@@ -185,6 +186,6 @@ defmodule NaradaWeb.RoomControllerTest do
       |> post("/api/rooms/#{room.id}/read", %{"message_id" => Ecto.UUID.generate()})
       |> json_response(401)
 
-    assert response["error"]["message"] == "unauthorized"
+    assert response["error"]["code"] == "unauthorized"
   end
 end

@@ -24,7 +24,7 @@ defmodule NaradaWeb.AttachmentDeletionTest do
         |> delete(~p"/api/v1/attachments/#{attachment.id}")
         |> json_response(404)
 
-      assert response == %{"error" => %{"code" => 404, "message" => "not found"}}
+      assert %{"error" => %{"code" => "attachment_not_found", "status" => 404}} = response
       assert Repo.get!(Attachment, attachment.id).deletion_state == "active"
     end
 
@@ -43,7 +43,7 @@ defmodule NaradaWeb.AttachmentDeletionTest do
         |> authorize(owner_id)
         |> delete(~p"/api/v1/attachments/#{fixture.attachment.id}")
 
-      assert json_response(conn, 404)["error"]["message"] == "not found"
+      assert json_response(conn, 404)["error"]["code"] == "attachment_not_found"
       assert Repo.get!(Attachment, fixture.attachment.id).deletion_state == "active"
     end
 
@@ -56,9 +56,7 @@ defmodule NaradaWeb.AttachmentDeletionTest do
         |> authorize(fixture.owner_id)
         |> delete(~p"/api/v1/attachments/#{fixture.attachment.id}")
 
-      assert json_response(conn, 403) == %{
-               "error" => %{"code" => 403, "message" => "frozen"}
-             }
+      assert %{"error" => %{"code" => "room_frozen", "status" => 403}} = json_response(conn, 403)
 
       refute_enqueued(worker: DeletionWorker, args: %{attachment_id: fixture.attachment.id})
     end
@@ -73,7 +71,7 @@ defmodule NaradaWeb.AttachmentDeletionTest do
         |> authorize(fixture.owner_id)
         |> delete(~p"/api/v1/attachments/#{fixture.attachment.id}")
 
-      assert json_response(conn, 403)["error"]["message"] == "too_old"
+      assert json_response(conn, 403)["error"]["code"] == "delete_window_closed"
       refute_enqueued(worker: DeletionWorker, args: %{attachment_id: fixture.attachment.id})
     end
 

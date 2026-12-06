@@ -15,7 +15,7 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
     assert RateLimitPlug.init(action: :send) == :send
   end
 
-  test "a limited request gets 429 in the client shape with retry-after 60" do
+  test "a limited request gets 429 with retry-after in the header and in details" do
     user_id = Ecto.UUID.generate()
     exhaust(user_id, :send)
 
@@ -26,10 +26,16 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
 
     assert conn.halted
     assert conn.status == 429
-    assert get_resp_header(conn, "retry-after") == ["60"]
+    [retry_after] = get_resp_header(conn, "retry-after")
+    assert String.to_integer(retry_after) in 1..60
 
     assert Jason.decode!(conn.resp_body) == %{
-             "error" => %{"code" => 429, "message" => "rate_limited"}
+             "error" => %{
+               "code" => "rate_limited",
+               "message" => "Too many requests.",
+               "status" => 429,
+               "details" => %{"retry_after" => String.to_integer(retry_after)}
+             }
            }
   end
 
@@ -61,11 +67,10 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
       for path <- ["/api/v1/rooms/#{room.id}/messages", "/api/rooms/#{room.id}/messages"] do
         sent = post(conn, path, %{"body" => "x", "client_message_id" => Ecto.UUID.generate()})
 
-        assert json_response(sent, 429) == %{
-                 "error" => %{"code" => 429, "message" => "rate_limited"}
-               }
+        assert %{"error" => %{"code" => "rate_limited", "details" => %{"retry_after" => seconds}}} =
+                 json_response(sent, 429)
 
-        assert get_resp_header(sent, "retry-after") == ["60"]
+        assert get_resp_header(sent, "retry-after") == [Integer.to_string(seconds)]
       end
 
       edited = patch(conn, "/api/v1/rooms/#{room.id}/messages/#{message_id}", %{"body" => "y"})
@@ -85,10 +90,10 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
           "operation_id" => Ecto.UUID.generate()
         })
 
-      assert json_response(reacted, 429)["error"]["message"] == "rate_limited"
+      assert json_response(reacted, 429)["error"]["code"] == "rate_limited"
 
       uploaded = post(conn, "/api/v1/rooms/#{room.id}/uploads", %{"files" => []})
-      assert json_response(uploaded, 429)["error"]["message"] == "rate_limited"
+      assert json_response(uploaded, 429)["error"]["code"] == "rate_limited"
     end
   end
 end

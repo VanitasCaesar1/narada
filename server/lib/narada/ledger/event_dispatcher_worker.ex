@@ -15,7 +15,7 @@ defmodule Narada.Ledger.EventDispatcherWorker do
   def perform(%Oban.Job{args: %{"room_id" => room_id}}) do
     case EventDispatcher.dispatch(room_id) do
       {:ok, count} -> {:ok, %{dispatched: count}}
-      {:error, :not_found} -> {:cancel, "room not found"}
+      {:error, :object_missing} -> {:cancel, "room not found"}
       {:error, reason} -> {:error, reason}
     end
   end

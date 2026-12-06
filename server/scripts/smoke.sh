@@ -145,6 +145,8 @@ expect_json '.data.present == true' "the reaction should be present"
 req PATCH "/api/v1/rooms/$ROOM/messages/$MSG" "$ALICE_TOKEN" \
   "$(jq -nc --argjson r "$REV" --arg o "$(uuid)" '{body: "stale edit", expected_revision: $r, operation_id: $o}')"
 expect_status 409
+expect_json '.error.code == "stale_revision" and .error.status == 409' "a stale edit should answer stale_revision"
+expect_json ".error.details.current_revision == $NEW_REV" "stale_revision should carry the current revision"
 
 # --- 5. sync and events --------------------------------------------------------------
 
@@ -165,7 +167,9 @@ HIGH_AFTER=$(field .high_water_sequence)
 req GET "/api/v1/rooms/$ROOM/events?after_sequence=0&limit=200" "$BOB_TOKEN"
 if [ "$STATUS" = 409 ]; then
   # The member's event floor is above 0: start just below it.
-  FLOOR=$(field .floor_sequence)
+  expect_json '.error.code == "cursor_below_floor" and .error.status == 409' \
+    "a replay below the floor should answer cursor_below_floor"
+  FLOOR=$(field .error.details.floor_sequence)
   req GET "/api/v1/rooms/$ROOM/events?after_sequence=$((FLOOR - 1))&limit=200" "$BOB_TOKEN"
 fi
 expect_status 200
@@ -272,7 +276,7 @@ esac
 
 req POST "/api/v1/uploads/$UPLOAD_ID/complete" "$ALICE_TOKEN"
 expect_status 409
-expect_json '.error.message == "upload_incomplete"' "complete should answer upload_incomplete"
+expect_json '.error.code == "upload_incomplete" and .error.status == 409' "complete should answer upload_incomplete"
 
 # --- 9. suspension -------------------------------------------------------------------
 
@@ -282,7 +286,7 @@ expect_status 200
 
 req GET /api/v1/sync "$BOB_TOKEN"
 expect_status 403
-expect_json '.error.message == "account_suspended"' "a suspended user should get account_suspended"
+expect_json '.error.code == "account_suspended" and .error.status == 403' "a suspended user should get account_suspended"
 
 admin POST "/admin/v1/users/$BOB/unsuspend"
 expect_status 200

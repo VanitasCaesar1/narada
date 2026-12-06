@@ -31,7 +31,7 @@ defmodule NaradaWeb.Admin.MessageControllerTest do
 
   defp op, do: %{"client_message_id" => Ecto.UUID.generate()}
 
-  test "replay returns the same id with 200, and a changed body gives 409" do
+  test "replay returns the same id with 200, and a changed body gives 422" do
     %{"id" => id} = make_room()
     req = Map.merge(op(), %{"body" => "hello"})
 
@@ -39,7 +39,7 @@ defmodule NaradaWeb.Admin.MessageControllerTest do
     assert %{"data" => %{"id" => ^mid}} = post_message(id, req) |> json_response(200)
 
     assert %{"error" => %{"code" => "operation_conflict"}} =
-             post_message(id, %{req | "body" => "changed"}) |> json_response(409)
+             post_message(id, %{req | "body" => "changed"}) |> json_response(422)
   end
 
   test "a system message is sent by the system user" do
@@ -138,6 +138,6 @@ defmodule NaradaWeb.Admin.MessageControllerTest do
     assert %{"error" => %{"code" => "validation_failed", "details" => %{"fields" => fields}}} =
              post_message(id, %{"body" => "x"}) |> json_response(422)
 
-    assert Map.has_key?(fields, "client_message_id")
+    assert Map.has_key?(fields_by_name(fields), "client_message_id")
   end
 end

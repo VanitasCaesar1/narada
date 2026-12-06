@@ -43,7 +43,7 @@ defmodule NaradaWeb.ReportControllerTest do
       |> put_req_header("authorization", "Bearer #{TestToken.sign(Ecto.UUID.generate())}")
       |> post("/api/messages/#{message.id}/report", %{"reason" => "abuse"})
 
-    assert %{"error" => %{"code" => 404, "message" => "not found"}} =
+    assert %{"error" => %{"code" => "message_not_found", "status" => 404}} =
              json_response(outsider_conn, 404)
 
     Chat.get_member(room.id, member_id) |> Narada.Repo.delete!()
@@ -53,7 +53,7 @@ defmodule NaradaWeb.ReportControllerTest do
       |> put_req_header("authorization", "Bearer #{TestToken.sign(member_id)}")
       |> post("/api/messages/#{message.id}/report", %{"reason" => "abuse"})
 
-    assert %{"error" => %{"code" => 404, "message" => "not found"}} =
+    assert %{"error" => %{"code" => "message_not_found", "status" => 404}} =
              json_response(former_member_conn, 404)
   end
 end

@@ -9,7 +9,7 @@ defmodule NaradaWeb.InboxChannel do
       :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.inbox_topic(user_id))
       {:ok, socket}
     else
-      {:error, %{reason: "unauthorized"}}
+      {:error, NaradaWeb.ErrorJSON.from_reason(:forbidden)}
     end
   end
 

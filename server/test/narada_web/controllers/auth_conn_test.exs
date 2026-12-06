@@ -28,9 +28,8 @@ defmodule NaradaWeb.AuthConnTest do
       |> put_req_header("authorization", "Bearer #{token}")
       |> get("/api/inbox")
 
-    assert json_response(conn, 403) == %{
-             "error" => %{"code" => 403, "message" => "account_suspended"}
-           }
+    assert %{"error" => %{"code" => "account_suspended", "status" => 403}} =
+             json_response(conn, 403)
   end
 
   test "a suspended user can sign in again after unsuspend", %{conn: conn} do

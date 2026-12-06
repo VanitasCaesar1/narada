@@ -64,7 +64,7 @@ defmodule Narada.Presence do
               update_intent(row, intent)
 
             _ ->
-              Repo.rollback(:version_conflict)
+              Repo.rollback({:version_conflict, :reload})
           end
         end)
 
@@ -77,6 +77,10 @@ defmodule Narada.Presence do
           )
 
           {:ok, intent_value(row, user_id)}
+
+        {:error, {:version_conflict, :reload}} ->
+          {:ok, current} = fetch_intent(user_id)
+          {:error, {:version_conflict, current.intent, current.version}}
 
         {:error, reason} ->
           {:error, reason}
@@ -130,7 +134,7 @@ defmodule Narada.Presence do
          |> Intent.changeset(%{user_id: user_id, intent: intent, version: 1})
          |> Repo.insert() do
       {:ok, row} -> row
-      {:error, _changeset} -> Repo.rollback(:version_conflict)
+      {:error, _changeset} -> Repo.rollback({:version_conflict, :reload})
     end
   end
 

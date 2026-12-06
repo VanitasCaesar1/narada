@@ -24,17 +24,17 @@ defmodule Narada.Storage.MemoryTest do
     assert :ok = Memory.put(key, body, md5(body))
     assert {:ok, %{size: 11, content_type: "image/png"}} = Storage.head(key)
     assert :ok = Storage.delete(key)
-    assert {:error, :not_found} = Storage.head(key)
+    assert {:error, :object_missing} = Storage.head(key)
   end
 
   test "a wrong content-md5 is rejected and stores nothing" do
     key = key()
     assert {:error, :bad_digest} = Memory.put(key, "payload", md5("other"))
-    assert {:error, :not_found} = Storage.head(key)
+    assert {:error, :object_missing} = Storage.head(key)
   end
 
   test "head of a missing key is not_found and delete of a missing key is ok" do
-    assert {:error, :not_found} = Storage.head(key())
+    assert {:error, :object_missing} = Storage.head(key())
     assert :ok = Storage.delete(key())
   end
 
@@ -42,7 +42,7 @@ defmodule Narada.Storage.MemoryTest do
     key = key()
     Memory.stub_head(key, fn -> {:error, :timeout} end)
     assert {:error, :timeout} = Storage.head(key)
-    assert {:error, :not_found} = Storage.head(key)
+    assert {:error, :object_missing} = Storage.head(key)
   end
 
   test "head and delete raise inside a transaction; presign does not" do

@@ -29,7 +29,7 @@ defmodule NaradaWeb.Admin.UserControllerTest do
       payload: %{reason: "account_suspended"}
     }
 
-    assert %{"error" => %{"code" => 403, "message" => "account_suspended"}} =
+    assert %{"error" => %{"code" => "account_suspended", "status" => 403}} =
              build_conn()
              |> put_req_header("authorization", "Bearer #{token}")
              |> get("/api/inbox")
@@ -77,7 +77,7 @@ defmodule NaradaWeb.Admin.UserControllerTest do
     assert %{"error" => %{"code" => "validation_failed", "details" => %{"fields" => fields}}} =
              admin() |> post("/admin/v1/users/#{subject}/suspend") |> json_response(422)
 
-    assert Map.has_key?(fields, "subject")
+    assert Enum.any?(fields, &(&1["field"] == "subject"))
   end
 
   test "without the admin key the route is refused" do

@@ -91,7 +91,7 @@ defmodule Narada.Devices do
   def revoke_current(user_id, installation_id) do
     case Repo.get_by(Device, user_id: user_id, installation_id: installation_id) do
       nil ->
-        {:error, :not_found}
+        {:error, :device_not_found}
 
       %Device{revoked_at: revoked_at} = device when not is_nil(revoked_at) ->
         {:ok, device}
@@ -114,7 +114,7 @@ defmodule Narada.Devices do
             lock: "FOR UPDATE"
         )
 
-      if is_nil(device), do: Repo.rollback(:not_found)
+      if is_nil(device), do: Repo.rollback(:device_not_found)
 
       sync_sequence = attrs["last_applied_sync_sequence"] || device.last_applied_sync_sequence
       room_sequences = attrs["delivered_room_sequences"] || %{}
@@ -148,7 +148,7 @@ defmodule Narada.Devices do
             lock: "FOR UPDATE"
         )
 
-      if is_nil(device), do: Repo.rollback(:not_found)
+      if is_nil(device), do: Repo.rollback(:device_not_found)
 
       current = Map.get(device.delivered_room_sequences || %{}, room_id, 0)
 

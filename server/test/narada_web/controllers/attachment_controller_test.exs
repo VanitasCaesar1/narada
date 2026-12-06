@@ -97,25 +97,25 @@ defmodule NaradaWeb.AttachmentControllerTest do
     {:ok, [allocation]} = Attachments.allocate(room.id, owner_id, [file_attrs()])
     path = ~p"/api/v1/uploads/#{allocation.id}/complete"
 
-    assert %{"error" => %{"code" => 409, "message" => "upload_incomplete"}} =
+    assert %{"error" => %{"code" => "upload_incomplete", "status" => 409}} =
              conn |> post(path) |> json_response(409)
 
     Memory.stub_head(allocation.storage_key, fn -> {:error, :timeout} end)
 
-    assert %{"error" => %{"code" => 503, "message" => "storage_unavailable"}} =
+    assert %{"error" => %{"code" => "storage_unavailable", "status" => 503}} =
              conn |> post(path) |> json_response(503)
 
     Memory.stub_head(allocation.storage_key, fn ->
       {:ok, %{size: 1, content_type: "application/pdf"}}
     end)
 
-    assert %{"error" => %{"code" => 422, "message" => "verification_mismatch"}} =
+    assert %{"error" => %{"code" => "verification_mismatch", "status" => 422}} =
              conn |> post(path) |> json_response(422)
 
-    assert %{"error" => %{"code" => 409, "message" => "invalid_state"}} =
+    assert %{"error" => %{"code" => "upload_invalid_state", "status" => 409}} =
              conn |> post(path) |> json_response(409)
 
-    assert %{"error" => %{"code" => 404, "message" => "not found"}} =
+    assert %{"error" => %{"code" => "upload_not_found", "status" => 404}} =
              conn
              |> post(~p"/api/v1/uploads/#{Ecto.UUID.generate()}/complete")
              |> json_response(404)
@@ -136,7 +136,7 @@ defmodule NaradaWeb.AttachmentControllerTest do
   test "a missing checksum is 422", %{conn: conn, room: room} do
     attrs = Map.delete(file_attrs(), "checksum_md5")
 
-    assert %{"error" => %{"code" => 422}} =
+    assert %{"error" => %{"code" => "invalid_checksum", "status" => 422}} =
              conn
              |> post(~p"/api/v1/rooms/#{room.id}/uploads", %{"files" => [attrs]})
              |> json_response(422)
@@ -157,7 +157,14 @@ defmodule NaradaWeb.AttachmentControllerTest do
     Application.put_env(:narada, Narada.Storage, adapter: nil, prefix: "")
     on_exit(fn -> Application.put_env(:narada, Narada.Storage, previous) end)
 
-    expected = %{"error" => %{"code" => 503, "message" => "storage_not_configured"}}
+    expected = %{
+      "error" => %{
+        "code" => "storage_not_configured",
+        "message" => "File storage is not configured.",
+        "status" => 503,
+        "details" => %{}
+      }
+    }
 
     assert expected ==
              conn
@@ -171,47 +178,37 @@ defmodule NaradaWeb.AttachmentControllerTest do
              conn |> get(~p"/api/v1/attachments/#{attachment.id}/download") |> json_response(503)
   end
 
-  test "every reason the controller can emit has a status, and none is a 500" do
+  test "every reason the attachment path returns maps to a client code, never internal" do
     reasons = [
-      :not_found,
-      :forbidden,
+      :room_not_found,
+      :message_not_found,
+      :upload_not_found,
+      :attachment_not_found,
+      :not_member,
       :not_permitted,
-      :expired,
+      :send_window_closed,
       :send_blocked,
-      :frozen,
-      :managed,
-      :too_old,
-      :too_large,
-      :unsupported_mime,
+      :room_frozen,
+      :message_deleted,
+      :system_message,
+      {:file_too_large, 1},
+      :file_type_not_allowed,
       :invalid_size,
       :invalid_checksum,
       :invalid_file_count,
-      :invalid_upload_session,
+      :invalid_upload_ids,
+      :invalid_operation_id,
       :too_many_attachments,
       :upload_incomplete,
-      :storage_unavailable,
-      :invalid_state,
+      :upload_invalid_state,
       :verification_mismatch,
-      :storage_not_configured,
-      :invalid_state,
-      :error,
-      false
+      :storage_unavailable,
+      :storage_not_configured
     ]
 
-    expected = %{
-      upload_incomplete: 409,
-      invalid_state: 409,
-      storage_unavailable: 503,
-      storage_not_configured: 503,
-      verification_mismatch: 422
-    }
-
     for reason <- reasons do
-      {status, message} = NaradaWeb.AttachmentController.error_status(reason)
-      code = Plug.Conn.Status.code(status)
-      assert code in 400..499 or code == 503, "#{inspect(reason)} gave #{code}"
-      assert is_binary(message)
-      if expected[reason], do: assert(code == expected[reason])
+      assert {code, _details} = NaradaWeb.ErrorCodes.from_reason(reason)
+      assert code != :internal, inspect(reason)
     end
   end
 end

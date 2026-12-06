@@ -2,23 +2,25 @@ defmodule NaradaWeb.RoomChannel do
   use NaradaWeb, :channel
   alias Narada.Chat
   alias Narada.Ledger
+  alias NaradaWeb.ErrorJSON
   alias NaradaWeb.Presence
+
+  @client_events ~w(message:send typing receipt:delivered receipt:read message:edit message:delete message:hide reaction:toggle reaction:set)
 
   @impl true
   def join("room:" <> room_id, _payload, socket) do
     user_id = socket.assigns.user_id
 
-    # The topic takes the room's UUID. Anything else (an external key like "dm-…") is not a
-    # valid id, so the join is answered with an error instead of crashing in member?/2.
-    with {:ok, room_id} <- Ecto.UUID.cast(room_id),
-         true <- Chat.member?(room_id, user_id),
+    # The topic takes the room's UUID. Anything else (an external key like "dm-…") is an
+    # unknown room, so the join is answered with an error instead of crashing in member?/2.
+    with {:ok, room_id} <- cast_id(room_id, :room_not_found),
+         true <- Chat.member?(room_id, user_id) || {:error, :not_member},
          {:ok, metadata} <- Ledger.join_metadata(room_id, user_id) do
       :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(room_id))
       send(self(), :after_join)
       {:ok, metadata, assign(socket, :room_id, room_id)}
     else
-      :error -> {:error, %{reason: "room_id_required"}}
-      _ -> {:error, %{reason: "unauthorized"}}
+      {:error, reason} -> {:error, ErrorJSON.from_reason(reason)}
     end
   end
 
@@ -96,7 +98,7 @@ defmodule NaradaWeb.RoomChannel do
   end
 
   def handle_in("receipt:delivered", payload, socket) when is_map(payload) do
-    with {:ok, message_id} <- required_uuid(payload, "message_id") do
+    with {:ok, message_id} <- message_id(payload) do
       case Chat.mark_delivered(message_id, socket.assigns.user_id, socket.assigns.room_id) do
         {:ok, _receipt} ->
           _ =
@@ -118,7 +120,7 @@ defmodule NaradaWeb.RoomChannel do
   end
 
   def handle_in("receipt:read", payload, socket) when is_map(payload) do
-    with {:ok, message_id} <- required_uuid(payload, "message_id") do
+    with {:ok, message_id} <- message_id(payload) do
       case Chat.mark_read(message_id, socket.assigns.user_id, socket.assigns.room_id) do
         {:ok, _} -> {:reply, :ok, socket}
         {:error, reason} -> error_reply(reason, socket)
@@ -129,7 +131,7 @@ defmodule NaradaWeb.RoomChannel do
   end
 
   def handle_in("message:edit", payload, socket) when is_map(payload) do
-    with {:ok, message_id} <- required_uuid(payload, "message_id"),
+    with {:ok, message_id} <- message_id(payload),
          body when is_binary(body) <- payload["body"] do
       result =
         case optional_revision_and_operation(payload) do
@@ -161,7 +163,7 @@ defmodule NaradaWeb.RoomChannel do
   end
 
   def handle_in("message:delete", payload, socket) when is_map(payload) do
-    with {:ok, message_id} <- required_uuid(payload, "message_id") do
+    with {:ok, message_id} <- message_id(payload) do
       result =
         case optional_revision_and_operation(payload) do
           {:ok, nil, nil} ->
@@ -190,7 +192,7 @@ defmodule NaradaWeb.RoomChannel do
   end
 
   def handle_in("message:hide", payload, socket) when is_map(payload) do
-    with {:ok, message_id} <- required_uuid(payload, "message_id") do
+    with {:ok, message_id} <- message_id(payload) do
       case Chat.hide_message(message_id, socket.assigns.user_id, socket.assigns.room_id) do
         {:ok, _} -> {:reply, :ok, socket}
         {:error, reason} -> error_reply(reason, socket)
@@ -202,7 +204,7 @@ defmodule NaradaWeb.RoomChannel do
 
   def handle_in("reaction:toggle", payload, socket) when is_map(payload) do
     with :ok <- Narada.RateLimit.check(socket.assigns.user_id, :reaction),
-         {:ok, message_id} <- required_uuid(payload, "message_id"),
+         {:ok, message_id} <- message_id(payload),
          {:ok, emoji} <- required_string(payload, "emoji") do
       case Chat.toggle_reaction(
              message_id,
@@ -220,10 +222,10 @@ defmodule NaradaWeb.RoomChannel do
 
   def handle_in("reaction:set", payload, socket) when is_map(payload) do
     with :ok <- Narada.RateLimit.check(socket.assigns.user_id, :reaction),
-         {:ok, message_id} <- required_uuid(payload, "message_id"),
+         {:ok, message_id} <- message_id(payload),
          {:ok, emoji} <- required_string(payload, "emoji"),
          present when is_boolean(present) <- payload["present"],
-         {:ok, operation_id} <- required_uuid(payload, "operation_id") do
+         {:ok, operation_id} <- cast_id(payload["operation_id"], :invalid_operation_id) do
       case Chat.set_reaction(
              message_id,
              socket.assigns.user_id,
@@ -241,15 +243,20 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in(_event, _payload, socket), do: error_reply(:invalid_payload, socket)
+  def handle_in(event, _payload, socket) when event in @client_events,
+    do: error_reply(:invalid_payload, socket)
+
+  def handle_in(_event, _payload, socket), do: error_reply(:unknown_event, socket)
 
   defp error_reply(reason, socket),
-    do: {:reply, {:error, %{reason: error_reason(reason)}}, socket}
+    do: {:reply, {:error, ErrorJSON.from_reason(reason)}, socket}
 
-  defp error_reason(%Ecto.Changeset{}), do: "invalid"
-  defp error_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
-  defp error_reason(reason) when is_binary(reason), do: reason
-  defp error_reason(_reason), do: "invalid"
+  defp cast_id(value, reason) do
+    case Ecto.UUID.cast(value) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, reason}
+    end
+  end
 
   defp required_string(payload, key) do
     case payload[key] do
@@ -258,14 +265,9 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  defp required_uuid(payload, key) do
-    with {:ok, value} <- required_string(payload, key),
-         {:ok, uuid} <- Ecto.UUID.cast(value) do
-      {:ok, uuid}
-    else
-      _ -> {:error, :invalid_payload}
-    end
-  end
+  # `message_id` names the target of the event: missing, malformed or unknown are all
+  # `message_not_found`.
+  defp message_id(payload), do: cast_id(payload["message_id"], :message_not_found)
 
   defp optional_revision_and_operation(%{
          "expected_revision" => revision,
@@ -274,13 +276,20 @@ defmodule NaradaWeb.RoomChannel do
        when is_integer(revision) and revision >= 1 do
     case Ecto.UUID.cast(operation_id) do
       {:ok, operation_id} -> {:ok, revision, operation_id}
-      :error -> {:error, :invalid_payload}
+      :error -> {:error, :invalid_operation_id}
     end
   end
 
   defp optional_revision_and_operation(payload) do
-    if is_nil(payload["expected_revision"]) and is_nil(payload["operation_id"]),
-      do: {:ok, nil, nil},
-      else: {:error, :invalid_payload}
+    cond do
+      is_nil(payload["expected_revision"]) and is_nil(payload["operation_id"]) ->
+        {:ok, nil, nil}
+
+      is_nil(payload["operation_id"]) ->
+        {:error, :invalid_operation_id}
+
+      true ->
+        {:error, :invalid_expected_revision}
+    end
   end
 end

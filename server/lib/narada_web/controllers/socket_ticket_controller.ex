@@ -3,6 +3,8 @@ defmodule NaradaWeb.SocketTicketController do
 
   alias Narada.{Devices, SocketTicket}
 
+  action_fallback NaradaWeb.FallbackController
+
   def create(conn, %{"device_id" => device_id}) do
     user_id = conn.assigns.current_user_id
 
@@ -22,15 +24,9 @@ defmodule NaradaWeb.SocketTicketController do
         }
       })
     else
-      forbidden(conn)
+      {:error, :device_revoked}
     end
   end
 
-  def create(conn, _params), do: forbidden(conn)
-
-  defp forbidden(conn) do
-    conn
-    |> put_status(:forbidden)
-    |> json(%{error: %{code: 403, message: "forbidden"}})
-  end
+  def create(_conn, _params), do: {:error, :invalid_device_id}
 end

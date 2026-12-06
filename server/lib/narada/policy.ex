@@ -66,25 +66,26 @@ defmodule Narada.Policy do
   end
 
   @doc """
-  Authorizes `action` for `member` in `room`. Returns `:ok` or `{:error, reason}`
-  where reason is `:forbidden`, `:frozen`, `:send_blocked`, `:expired`,
-  `:not_permitted` or `:too_old`.
+  Authorizes `action` for `member` in `room`. Returns `:ok` or `{:error, reason}` where reason
+  is `:not_member` (no active membership), `:room_frozen`, `:send_blocked`,
+  `:send_window_closed`, `:not_permitted`, or `:edit_window_closed` / `:delete_window_closed`
+  (the action's window has elapsed).
   """
   def authorize(room, member, action, ctx \\ %{}) do
     action = to_string(action)
 
     cond do
       not active?(member) ->
-        {:error, :forbidden}
+        {:error, :not_member}
 
       action in @write_actions and Map.get(room, :frozen) == true ->
-        {:error, :frozen}
+        {:error, :room_frozen}
 
       action in @write_actions and Map.get(member, :send_blocked) == true ->
         {:error, :send_blocked}
 
       action in @write_actions and past_send_until?(room) ->
-        {:error, :expired}
+        {:error, :send_window_closed}
 
       true ->
         check_permission(permission(room, member, action), action, ctx)
@@ -205,11 +206,14 @@ defmodule Narada.Policy do
 
   defp check_permission(window, action, ctx) when is_integer(window) do
     case Map.fetch(ctx, :age_seconds) do
-      {:ok, age} when age > window -> {:error, :too_old}
+      {:ok, age} when age > window -> {:error, window_closed(action)}
       {:ok, _age} -> :ok
       :error -> raise ArgumentError, "ctx.age_seconds is required for window action #{action}"
     end
   end
+
+  defp window_closed("edit_own"), do: :edit_window_closed
+  defp window_closed("delete_own"), do: :delete_window_closed
 
   defp format_datetime(nil), do: nil
   defp format_datetime(%DateTime{} = dt), do: DateTime.to_iso8601(dt)

@@ -61,7 +61,7 @@ defmodule Narada.Storage.S3 do
         {:ok, %{size: header_size(resp), content_type: header(resp, "content-type")}}
 
       {:ok, %Req.Response{status: 404}} ->
-        {:error, :not_found}
+        {:error, :object_missing}
 
       {:ok, %Req.Response{status: status}} ->
         {:error, {:http_status, status}}

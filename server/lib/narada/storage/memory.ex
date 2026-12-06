@@ -115,7 +115,7 @@ defmodule Narada.Storage.Memory do
 
       [] ->
         case object(key) do
-          nil -> {:error, :not_found}
+          nil -> {:error, :object_missing}
           %{body: body, content_type: type} -> {:ok, %{size: byte_size(body), content_type: type}}
         end
     end

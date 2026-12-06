@@ -117,7 +117,7 @@ defmodule NaradaWeb.Admin.TokenControllerTest do
                |> post("/admin/v1/tokens", %{subject: "a", ttl_seconds: bad})
                |> json_response(422)
 
-      assert Map.has_key?(fields, "ttl_seconds")
+      assert Map.has_key?(fields_by_name(fields), "ttl_seconds")
     end
   end
 
@@ -127,7 +127,7 @@ defmodule NaradaWeb.Admin.TokenControllerTest do
     assert %{"error" => %{"code" => "validation_failed", "details" => %{"fields" => fields}}} =
              conn |> post("/admin/v1/tokens", %{}) |> json_response(422)
 
-    assert Map.has_key?(fields, "subject")
+    assert Map.has_key?(fields_by_name(fields), "subject")
 
     assert %{"error" => %{"code" => "validation_failed"}} =
              conn

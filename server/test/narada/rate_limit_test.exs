@@ -26,4 +26,16 @@ defmodule Narada.RateLimitTest do
     assert Enum.count(results, &(&1 == :ok)) == 20
     assert List.last(results) == {:error, :rate_limited}
   end
+
+  test "retry_after is the whole seconds left in the window, at least 1" do
+    assert RateLimit.retry_after(0) == 60
+    assert RateLimit.retry_after(1) == 60
+    assert RateLimit.retry_after(59_000) == 1
+    assert RateLimit.retry_after(59_001) == 1
+    assert RateLimit.retry_after(59_999) == 1
+    assert RateLimit.retry_after(60_000) == 60
+    assert RateLimit.retry_after(-1) == 1
+    assert RateLimit.retry_after(-60_001) == 1
+    assert RateLimit.retry_after() in 1..60
+  end
 end
