@@ -1,12 +1,15 @@
 defmodule NaradaWeb.ServerJSON do
-  @moduledoc "The `server` shape of `GET /api/v1/server`: contract versions and every limit."
+  @moduledoc """
+  The `server` shape of `GET /api/v1/server`: contract versions, what this deployment has
+  switched on (`features`) and every limit.
+  """
 
-  alias Narada.Limits
+  alias Narada.{Limits, Storage}
 
   @api_version 1
   @protocol_versions [1]
   # Grows by one with each additive contract change inside v1; see docs/changelog.md.
-  @feature_level 3
+  @feature_level 4
 
   @type limits :: %{
           upload_max_bytes: pos_integer(),
@@ -27,11 +30,14 @@ defmodule NaradaWeb.ServerJSON do
           }
         }
 
+  @type features :: %{attachments: %{enabled: boolean()}}
+
   @type t :: %{
           api_version: pos_integer(),
           protocol_versions: [pos_integer()],
           feature_level: pos_integer(),
           server_version: String.t(),
+          features: features(),
           limits: limits()
         }
 
@@ -42,6 +48,7 @@ defmodule NaradaWeb.ServerJSON do
       protocol_versions: @protocol_versions,
       feature_level: @feature_level,
       server_version: to_string(Application.spec(:narada, :vsn)),
+      features: features(),
       limits: %{
         upload_max_bytes: Limits.upload_max_bytes(),
         upload_allowed_types: Limits.upload_allowed_types(),
@@ -57,6 +64,11 @@ defmodule NaradaWeb.ServerJSON do
       }
     }
   end
+
+  # A key appears only once the server can do what it describes; a client treats a missing key
+  # as "not available". Later stages add `push` and `calls`.
+  @spec features() :: features()
+  def features, do: %{attachments: %{enabled: Storage.configured?()}}
 
   # `render/3` entry point.
   def show(_assigns), do: %{data: server()}

@@ -2802,7 +2802,7 @@ components:
     ServerInfo:
       type: object
       description: "The `data` of `GET /api/v1/server`: the contract version and every limit of this deployment. Read the limits from here and never hardcode them. `feature_level` grows by one with each additive contract change inside v1 (see the changelog)."
-      required: [api_version, protocol_versions, feature_level, server_version, limits]
+      required: [api_version, protocol_versions, feature_level, server_version, features, limits]
       properties:
         api_version:
           type: integer
@@ -2818,6 +2818,18 @@ components:
           minimum: 1
         server_version:
           type: string
+        features:
+          type: object
+          description: "What this deployment has switched on. A key appears only once the server can do what it describes, so a client treats a missing key as not available. Later feature levels add keys; existing keys keep their shape."
+          required: [attachments]
+          properties:
+            attachments:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+                  description: "True when object storage is configured. When false, uploads, the attach route and sends with `attachments` fail with `storage_not_configured`."
         limits:
           type: object
           required:
