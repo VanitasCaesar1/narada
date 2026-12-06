@@ -44,6 +44,7 @@ defmodule NaradaWeb.Router do
     get "/rooms/:room_id/search", RoomController, :search_v1
     patch "/rooms/:room_id/messages/:message_id", RoomController, :edit_message
     delete "/rooms/:room_id/messages/:message_id", RoomController, :delete_message
+    post "/rooms/:room_id/messages/:message_id/hide", RoomController, :hide_message
     put "/rooms/:room_id/messages/:message_id/reaction", RoomController, :set_reaction
     post "/messages/:message_id/reports", ReportController, :create
     get "/users", UserController, :index

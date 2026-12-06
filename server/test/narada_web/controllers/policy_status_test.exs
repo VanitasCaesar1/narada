@@ -121,6 +121,15 @@ defmodule NaradaWeb.PolicyStatusTest do
 
       assert_forbidden(post(conn, "/api/v1/rooms/#{room.id}/hide"), "not_permitted")
     end
+
+    test "hide message answers the same code as the message:hide event" do
+      %{conn: conn, room: room, message: message} = scenario(nil)
+      path = "/api/v1/rooms/#{room.id}/messages/#{message.id}/hide"
+
+      put_overrides(%{"direct" => %{"member" => %{"hide_message" => false}}})
+
+      assert_forbidden(post(conn, path), "not_permitted")
+    end
   end
 
   describe "group member removal" do

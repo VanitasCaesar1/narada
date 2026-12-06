@@ -6,7 +6,7 @@ defmodule NaradaWeb.ServerJSON do
   @api_version 1
   @protocol_versions [1]
   # Grows by one with each additive contract change inside v1; see docs/changelog.md.
-  @feature_level 2
+  @feature_level 3
 
   @type limits :: %{
           upload_max_bytes: pos_integer(),

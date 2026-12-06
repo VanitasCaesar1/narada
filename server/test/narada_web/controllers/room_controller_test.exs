@@ -117,6 +117,74 @@ defmodule NaradaWeb.RoomControllerTest do
     end
   end
 
+  describe "hide message" do
+    setup %{room: room, peer_id: peer_id} do
+      {:ok, message} = Chat.send_message(room.id, peer_id, %Send{body: "hide me"})
+      %{message: message}
+    end
+
+    defp hide_path(room, message), do: "/api/v1/rooms/#{room.id}/messages/#{message.id}/hide"
+
+    test "hides the message for the caller only and is idempotent", context do
+      %{conn: conn, room: room, message: message, user_id: user_id, peer_id: peer_id} = context
+
+      assert conn |> post(hide_path(room, message)) |> response(204) == ""
+      assert conn |> post(hide_path(room, message)) |> response(204) == ""
+
+      assert Narada.Repo.get_by(Narada.Chat.MessageHide, message_id: message.id, user_id: user_id)
+
+      peer_conn =
+        conn |> recycle() |> put_req_header("authorization", "Bearer #{TestToken.sign(peer_id)}")
+
+      history = peer_conn |> get("/api/v1/rooms/#{room.id}/history") |> json_response(200)
+      assert message.id in Enum.map(history["data"], & &1["id"])
+
+      mine = conn |> get("/api/v1/rooms/#{room.id}/history") |> json_response(200)
+      refute message.id in Enum.map(mine["data"], & &1["id"])
+    end
+
+    test "answers the same errors as the message:hide event", context do
+      %{conn: conn, room: room, message: message} = context
+      stranger = Ecto.UUID.generate()
+
+      assert %{"error" => %{"code" => "message_not_found", "status" => 404}} =
+               conn
+               |> post("/api/v1/rooms/#{room.id}/messages/#{Ecto.UUID.generate()}/hide")
+               |> json_response(404)
+
+      assert %{"error" => %{"code" => "message_not_found"}} =
+               conn |> post("/api/v1/rooms/#{room.id}/messages/bad/hide") |> json_response(404)
+
+      assert %{"error" => %{"code" => "room_not_found"}} =
+               conn
+               |> post("/api/v1/rooms/#{Ecto.UUID.generate()}/messages/#{message.id}/hide")
+               |> json_response(404)
+
+      outsider =
+        conn
+        |> recycle()
+        |> put_req_header("authorization", "Bearer #{TestToken.sign(stranger)}")
+
+      assert %{"error" => %{"code" => "room_not_found", "status" => 404}} =
+               outsider |> post(hide_path(room, message)) |> json_response(404)
+
+      {:ok, _} =
+        Chat.delete_message(context.peer_id, room.id, %Narada.Chat.MessageParams.Delete{
+          operation_id: Ecto.UUID.generate(),
+          message_id: message.id,
+          expected_revision: message.revision
+        })
+
+      assert %{"error" => %{"code" => "message_deleted"}} =
+               conn |> post(hide_path(room, message)) |> json_response(422)
+    end
+
+    test "requires authentication", %{room: room, message: message} do
+      conn = build_conn() |> post(hide_path(room, message))
+      assert %{"error" => %{"code" => "unauthorized"}} = json_response(conn, 401)
+    end
+  end
+
   test "authenticated read endpoint marks a room message read", context do
     %{conn: conn, room: room, user_id: user_id, peer_id: peer_id} = context
     assert {:ok, message} = Chat.send_message(room.id, peer_id, %Send{body: "please read"})

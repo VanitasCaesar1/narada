@@ -205,6 +205,10 @@ defmodule NaradaWeb.OpenApiResponsesTest do
       params: %{"reason" => "spam"}
     )
 
+    call(ctx, as_bob, "post", "/api/v1/rooms/{room_id}/messages/{message_id}/hide",
+      path: message_path
+    )
+
     call(ctx, as_alice, "get", "/api/v1/users", query: %{"ids" => "#{alice},#{bob}"})
     call(ctx, as_alice, "get", "/api/v1/sync")
 

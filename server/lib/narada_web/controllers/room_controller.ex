@@ -105,6 +105,13 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
+  def hide_message(conn, %{"room_id" => id, "message_id" => message_id}) do
+    with {:ok, room} <- fetch_room(id),
+         {:ok, _hide} <- Chat.hide_message(message_id, conn.assigns.current_user_id, room.id) do
+      send_resp(conn, :no_content, "")
+    end
+  end
+
   def set_reaction(conn, %{"room_id" => id, "message_id" => message_id}) do
     with {:ok, room} <- fetch_room(id),
          {:ok, params} <- MessageParams.reaction(request_params(conn), message_id),

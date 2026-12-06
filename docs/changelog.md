@@ -4,6 +4,22 @@ Every change to the `/api/v1` and `/admin/v1` contract is recorded under its fea
 `GET /api/v1/server` reports the current `feature_level`. A level grows by one with each
 additive change inside v1; a breaking change waits for `/api/v2`.
 
+## Feature level 3
+
+Additive changes inside v1.
+
+- `POST /api/v1/rooms/{room_id}/messages/{message_id}/hide` hides a message for the caller
+  only. It calls the same function as the `message:hide` socket event and returns the same
+  errors. It returns `204` with no body, and repeating it returns `204` again. The transport
+  matrix in `realtime.md` lists hide a message as HTTP and socket.
+- A hide that is already stored adds no `message.hidden` sync entry and no `inbox.updated`
+  event, so each message appears once in the caller's sync stream. Before this level every
+  call added both.
+- Incremental `GET /sync` pages gain `data.message_hides`, a list of `{room_id, message_id}`
+  in sync order built from the `message.hidden` entries of the page. The room is still
+  reported as changed. A second device removes the messages from its cache. Snapshot pages
+  (`full_resync: true`) have `message_hides: []`.
+
 ## Feature level 2
 
 Additive changes inside v1.

@@ -131,7 +131,7 @@ defmodule NaradaWeb.PagingSyncTest do
       body = ctx.conn |> get("/api/v1/sync") |> json_response(200)
 
       assert Enum.sort(Map.keys(body)) == ~w(data full_resync has_more next_cursor)
-      assert Enum.sort(Map.keys(body["data"])) == ~w(removals rooms)
+      assert Enum.sort(Map.keys(body["data"])) == ~w(message_hides removals rooms)
       assert body["full_resync"]
       refute body["has_more"]
       assert is_binary(body["next_cursor"])
@@ -194,7 +194,7 @@ defmodule NaradaWeb.PagingSyncTest do
       assert page["data"]["rooms"] == []
 
       snapshot = ctx.conn |> get("/api/v1/sync") |> json_response(200)
-      assert snapshot["data"] == %{"rooms" => [], "removals" => []}
+      assert snapshot["data"] == %{"rooms" => [], "removals" => [], "message_hides" => []}
     end
 
     test "a changed room whose membership is hidden is reported as a removal", ctx do
@@ -221,6 +221,72 @@ defmodule NaradaWeb.PagingSyncTest do
 
       assert id == ctx.room.id
       assert is_integer(version)
+      assert page["data"]["rooms"] == []
+    end
+
+    test "a hide reaches a second device once, in order, across pages and repeated hides",
+         ctx do
+      {:ok, one} = Chat.send_message(ctx.room.id, ctx.peer_id, %Send{body: "one"})
+      {:ok, two} = Chat.send_message(ctx.room.id, ctx.peer_id, %Send{body: "two"})
+      first = ctx.conn |> get("/api/v1/sync") |> assert_schema_page()
+      assert first["data"]["message_hides"] == []
+
+      hide = fn message ->
+        ctx.conn
+        |> post("/api/v1/rooms/#{ctx.room.id}/messages/#{message.id}/hide")
+        |> response(204)
+      end
+
+      hide.(two)
+      hide.(one)
+      hide.(two)
+      hide.(one)
+
+      page =
+        ctx.conn
+        |> get("/api/v1/sync", %{"cursor" => first["next_cursor"], "limit" => "1"})
+        |> assert_schema_page()
+
+      assert page["data"]["message_hides"] == [
+               %{"room_id" => ctx.room.id, "message_id" => two.id}
+             ]
+
+      assert [%{"id" => room_id}] = page["data"]["rooms"]
+      assert room_id == ctx.room.id
+      assert page["has_more"]
+
+      page2 =
+        ctx.conn
+        |> get("/api/v1/sync", %{"cursor" => page["next_cursor"], "limit" => "1"})
+        |> assert_schema_page()
+
+      assert page2["data"]["message_hides"] == [
+               %{"room_id" => ctx.room.id, "message_id" => one.id}
+             ]
+
+      refute page2["has_more"]
+
+      done =
+        ctx.conn |> get("/api/v1/sync", %{"cursor" => page2["next_cursor"]}) |> json_response(200)
+
+      assert done["data"]["message_hides"] == []
+    end
+
+    test "other members' syncs do not include the hide", ctx do
+      {:ok, message} = Chat.send_message(ctx.room.id, ctx.peer_id, %Send{body: "mine"})
+      peer_conn = authorize(ctx.conn, ctx.peer_id)
+      first = peer_conn |> get("/api/v1/sync") |> assert_schema_page()
+
+      ctx.conn
+      |> post("/api/v1/rooms/#{ctx.room.id}/messages/#{message.id}/hide")
+      |> response(204)
+
+      page =
+        peer_conn
+        |> get("/api/v1/sync", %{"cursor" => first["next_cursor"]})
+        |> assert_schema_page()
+
+      assert page["data"]["message_hides"] == []
       assert page["data"]["rooms"] == []
     end
 
