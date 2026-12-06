@@ -10,10 +10,10 @@ defmodule Narada.Chat.ReactionPolicy do
 
   @spec validate(term()) :: :ok | {:error, :invalid_reaction}
   def validate(emoji) when is_binary(emoji) do
-    trimmed = String.trim(emoji)
-
+    # Invalid UTF-8 is refused first: `String.trim/1` and `String.length/1` can raise on it.
     cond do
-      trimmed == "" or trimmed != emoji -> {:error, :invalid_reaction}
+      not String.valid?(emoji) -> {:error, :invalid_reaction}
+      emoji == "" or String.trim(emoji) != emoji -> {:error, :invalid_reaction}
       byte_size(emoji) > @max_bytes -> {:error, :invalid_reaction}
       String.length(emoji) > @max_graphemes -> {:error, :invalid_reaction}
       String.match?(emoji, ~r/[\p{L}\p{N}\p{P}\s]/u) -> {:error, :invalid_reaction}

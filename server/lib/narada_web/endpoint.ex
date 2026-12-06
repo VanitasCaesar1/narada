@@ -17,7 +17,7 @@ defmodule NaradaWeb.Endpoint do
     auth_token: true,
     longpoll: false,
     websocket: [
-      serializer: [{Phoenix.Socket.V2.JSONSerializer, "~> 2.0.0"}],
+      serializer: [{NaradaWeb.SocketSerializer, "~> 2.0.0"}],
       max_frame_size: @max_frame_bytes
     ]
 

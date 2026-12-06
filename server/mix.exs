@@ -58,6 +58,7 @@ defmodule Narada.MixProject do
       {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
       {:jsv, "~> 0.28.0", only: :test},
+      {:stream_data, "~> 1.1", only: :test},
       {:yaml_elixir, "~> 2.12", only: [:dev, :test]}
     ]
   end

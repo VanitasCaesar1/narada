@@ -17,8 +17,9 @@ defmodule NaradaWeb.Params do
     * `:integer`: a JSON integer, or digits (optionally signed) in a query, within 2^53 - 1
     * `:pos_integer`: an integer of at least 1
     * `:non_neg_integer`: an integer of at least 0
-    * `:string`: a binary; `min:` and `max:` bound its length in characters
-    * `:map`: a JSON object (body only)
+    * `:string`: valid UTF-8 without a NUL character (PostgreSQL cannot store one); `min:` and
+      `max:` bound its length in characters
+    * `:map`: a JSON object (body only) with no NUL character in any key or string
     * `{:enum, values}`: one of the strings in `values`
     * `{:uuid_list, max}`: 1 to `max` UUIDs, duplicates removed, as a list in a body or as a
       comma-separated string in a query
@@ -55,6 +56,20 @@ defmodule NaradaWeb.Params do
   @spec uuid?(term()) :: boolean()
   def uuid?(value) when is_binary(value), do: Regex.match?(@uuid_regex, value)
   def uuid?(_value), do: false
+
+  @doc """
+  True when no string in `term` (a key or a value, at any depth) holds a NUL character.
+  PostgreSQL refuses `\\u0000` in `text` and `jsonb`, so a request that carries one is refused
+  before it reaches the database.
+  """
+  @spec nul_free?(term()) :: boolean()
+  def nul_free?(value) when is_binary(value), do: :binary.match(value, <<0>>) == :nomatch
+  def nul_free?(value) when is_list(value), do: Enum.all?(value, &nul_free?/1)
+
+  def nul_free?(value) when is_map(value),
+    do: Enum.all?(value, fn {key, val} -> nul_free?(key) and nul_free?(val) end)
+
+  def nul_free?(_value), do: true
 
   @doc "Reads `key` from `params` as `type`: `{:ok, value}` or `{:error, reason}`."
   @spec fetch(map(), String.t(), type(), keyword()) :: {:ok, term()} | {:error, atom()}
@@ -99,7 +114,9 @@ defmodule NaradaWeb.Params do
   defp parse(:body, :integer, value, _opts), do: integer(value, -@max_integer..@max_integer)
   defp parse(:body, :pos_integer, value, _opts), do: integer(value, 1..@max_integer)
   defp parse(:body, :non_neg_integer, value, _opts), do: integer(value, 0..@max_integer)
-  defp parse(:body, :map, value, _opts) when is_map(value), do: {:ok, value}
+
+  defp parse(:body, :map, value, _opts) when is_map(value),
+    do: if(nul_free?(value), do: {:ok, value}, else: :error)
 
   defp parse(:body, {:uuid_list, max}, value, _opts) when is_list(value),
     do: uuid_list(value, max)
@@ -130,12 +147,16 @@ defmodule NaradaWeb.Params do
     do: value |> String.split(",") |> uuid_list(max)
 
   # Shared by both sources.
+  # Invalid UTF-8 is refused before `String.length/1`, which can raise on it.
   defp parse(_source, :string, value, opts) when is_binary(value) do
-    length = String.length(value)
-
-    if length >= Keyword.get(opts, :min, 0) and length <= Keyword.get(opts, :max, :infinity),
-      do: {:ok, value},
-      else: :error
+    with true <- String.valid?(value) and nul_free?(value),
+         length = String.length(value),
+         true <- length >= Keyword.get(opts, :min, 0),
+         true <- length <= Keyword.get(opts, :max, :infinity) do
+      {:ok, value}
+    else
+      false -> :error
+    end
   end
 
   defp parse(_source, {:enum, values}, value, _opts) when is_binary(value),

@@ -44,7 +44,7 @@ defmodule NaradaWeb.UserSocketTicketTest do
     assert [{"/socket", UserSocket, options}] = NaradaWeb.Endpoint.__sockets__()
     websocket = options[:websocket]
 
-    assert [{Phoenix.Socket.V2.JSONSerializer, "~> 2.0.0"}] = websocket[:serializer]
+    assert [{NaradaWeb.SocketSerializer, "~> 2.0.0"}] = websocket[:serializer]
     assert websocket[:max_frame_size] == 262_144
     refute options[:longpoll]
 

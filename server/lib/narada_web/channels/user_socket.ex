@@ -27,6 +27,19 @@ defmodule NaradaWeb.UserSocket do
 
   def connect(_params, _socket, _connect_info), do: :error
 
+  defoverridable handle_in: 2
+
+  # A frame the serializer could not parse closes the socket with 1007; see
+  # `NaradaWeb.SocketSerializer`. Every other frame goes to Phoenix, already decoded.
+  @impl true
+  def handle_in({payload, opts}, state) do
+    message = NaradaWeb.SocketSerializer.decode!(payload, opts)
+
+    if NaradaWeb.SocketSerializer.invalid_frame?(message),
+      do: {:stop, :normal, NaradaWeb.SocketSerializer.close_code(), state},
+      else: super({message, [opcode: :decoded]}, state)
+  end
+
   @impl true
   def id(socket), do: "device_socket:#{socket.assigns.device_id}"
 
