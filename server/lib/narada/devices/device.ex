@@ -15,7 +15,6 @@ defmodule Narada.Devices.Device do
     field :platform, :string
     field :push_token, :string
     field :metadata, :map, default: %{}
-    field :last_applied_sync_sequence, :integer, default: 0
     field :delivered_room_sequences, :map, default: %{}
     field :revoked_at, :utc_datetime_usec
     field :last_seen_at, :utc_datetime_usec
@@ -30,7 +29,6 @@ defmodule Narada.Devices.Device do
       :platform,
       :push_token,
       :metadata,
-      :last_applied_sync_sequence,
       :delivered_room_sequences,
       :revoked_at,
       :last_seen_at
@@ -38,10 +36,6 @@ defmodule Narada.Devices.Device do
     |> validate_required([:user_id, :installation_id, :platform])
     |> validate_format(:platform, @platform_format)
     |> validate_length(:installation_id, min: 1, max: 255)
-    |> validate_number(:last_applied_sync_sequence, greater_than_or_equal_to: 0)
     |> unique_constraint([:user_id, :installation_id])
-    |> check_constraint(:last_applied_sync_sequence,
-      name: :registered_devices_sync_sequence_nonnegative
-    )
   end
 end

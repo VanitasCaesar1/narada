@@ -9,7 +9,6 @@ defmodule Narada.Repo.Migrations.CreateDevices do
       add :platform, :string, null: false
       add :push_token, :string
       add :metadata, :map, null: false, default: %{}
-      add :last_applied_sync_sequence, :bigint, null: false, default: 0
       add :delivered_room_sequences, :map, null: false, default: %{}
       add :revoked_at, :utc_datetime_usec
       add :last_seen_at, :utc_datetime_usec
@@ -19,9 +18,5 @@ defmodule Narada.Repo.Migrations.CreateDevices do
 
     create unique_index(:registered_devices, [:user_id, :installation_id])
     create index(:registered_devices, [:user_id], where: "revoked_at IS NULL")
-
-    create constraint(:registered_devices, :registered_devices_sync_sequence_nonnegative,
-             check: "last_applied_sync_sequence >= 0"
-           )
   end
 end

@@ -232,6 +232,88 @@ defmodule Narada.LedgerTest do
     end
   end
 
+  describe "log and page cursors" do
+    test "replay whose newest events are hidden reaches high water with has_more false",
+         context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+      {:ok, _keep} = Chat.send_message(room.id, sender_id, %{body: "keep"})
+      {:ok, hidden_one} = Chat.send_message(room.id, sender_id, %{body: "hidden one"})
+      {:ok, hidden_two} = Chat.send_message(room.id, sender_id, %{body: "hidden two"})
+
+      for message <- [hidden_one, hidden_two],
+          do: Chat.hide_message(message.id, recipient_id, room.id)
+
+      assert {:ok, page} = Ledger.replay(room.id, recipient_id, 0, limit: 10)
+      assert Enum.map(page.data, & &1.sequence) == [1]
+      refute page.has_more
+      assert page.next_after_sequence == 3
+      assert page.high_water_sequence == 3
+
+      assert {:ok, empty} = Ledger.replay(room.id, recipient_id, 1)
+      assert empty.data == []
+      assert empty.next_after_sequence == 3
+    end
+
+    test "replay with more pages keeps the last returned sequence", context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+      for body <- ~w(one two three), do: Chat.send_message(room.id, sender_id, %{body: body})
+
+      assert {:ok, first} = Ledger.replay(room.id, recipient_id, 0, limit: 1)
+      assert first.has_more
+      assert first.next_after_sequence == 1
+
+      assert {:ok, last} =
+               Ledger.replay(room.id, recipient_id, first.next_after_sequence, limit: 5)
+
+      refute last.has_more
+      assert last.next_after_sequence == 3
+    end
+
+    test "a history after-page whose remaining messages are hidden reaches high water",
+         context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+      {:ok, _keep} = Chat.send_message(room.id, sender_id, %{body: "keep"})
+      {:ok, hidden} = Chat.send_message(room.id, sender_id, %{body: "hidden"})
+      {:ok, _} = Chat.hide_message(hidden.id, recipient_id, room.id)
+
+      assert {:ok, page} = Ledger.history(room.id, recipient_id, after: 1, limit: 5)
+      assert page.data == []
+      refute page.has_more
+      assert page.next_after_sequence == 2
+      assert page.next_before_sequence == nil
+    end
+
+    test "history sets only the cursor of its direction", context do
+      %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
+      for body <- ~w(one two three four), do: Chat.send_message(room.id, sender_id, %{body: body})
+
+      assert {:ok, before_page} = Ledger.history(room.id, recipient_id, limit: 2)
+      assert Enum.map(before_page.data, & &1.sequence) == [3, 4]
+      assert before_page.has_more
+      assert before_page.next_before_sequence == 3
+      assert before_page.next_after_sequence == nil
+
+      assert {:ok, oldest} = Ledger.history(room.id, recipient_id, before: 3, limit: 5)
+      refute oldest.has_more
+      assert oldest.next_before_sequence == nil
+      assert oldest.next_after_sequence == nil
+
+      assert {:ok, after_page} = Ledger.history(room.id, recipient_id, after: 0, limit: 2)
+      assert after_page.has_more
+      assert after_page.next_after_sequence == 2
+      assert after_page.next_before_sequence == nil
+
+      assert {:ok, end_page} = Ledger.history(room.id, recipient_id, after: 2, limit: 5)
+      refute end_page.has_more
+      assert end_page.next_after_sequence == 4
+
+      assert {:ok, around} = Ledger.history(room.id, recipient_id, around: 3, limit: 2)
+      refute around.has_more
+      assert around.next_before_sequence == nil
+      assert around.next_after_sequence == nil
+    end
+  end
+
   describe "redaction and hides in replay" do
     test "edit and delete remove earlier bodies from the stored events", context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context

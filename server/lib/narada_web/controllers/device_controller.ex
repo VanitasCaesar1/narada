@@ -2,7 +2,7 @@ defmodule NaradaWeb.DeviceController do
   use NaradaWeb, :controller
 
   alias Narada.Devices
-  alias NaradaWeb.DeviceJSON
+  alias NaradaWeb.{DeviceJSON, Params}
 
   action_fallback NaradaWeb.FallbackController
 
@@ -32,12 +32,18 @@ defmodule NaradaWeb.DeviceController do
 
   def revoke(_conn, _params), do: {:error, :invalid_installation_id}
 
-  def checkpoint(conn, %{"installation_id" => installation_id} = params) do
-    case Devices.checkpoint(conn.assigns.current_user_id, installation_id, params) do
-      {:ok, device} -> conn |> put_view(json: DeviceJSON) |> render(:show, device: device)
-      {:error, _reason} = error -> error
+  def checkpoint(conn, _params) do
+    body = conn.body_params
+
+    with {:ok, installation_id} <-
+           Params.fetch(body, "installation_id", :string,
+             required: true,
+             min: 1,
+             max: 128,
+             reason: :invalid_installation_id
+           ),
+         {:ok, device} <- Devices.checkpoint(conn.assigns.current_user_id, installation_id, body) do
+      conn |> put_view(json: DeviceJSON) |> render(:show, device: device)
     end
   end
-
-  def checkpoint(_conn, _params), do: {:error, :invalid_installation_id}
 end

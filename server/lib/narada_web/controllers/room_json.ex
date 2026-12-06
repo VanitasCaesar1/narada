@@ -6,6 +6,10 @@ defmodule NaradaWeb.RoomJSON do
   `inbox.updated`. It takes a row of `Narada.Chat.attach_visible_activity/1`:
   `%{room:, membership:, visible_last_message:, visible_unread_count:}`, with `room.members`
   preloaded.
+
+  `high_water_sequence` is the ledger high water of the room (`left_sequence` for an ended
+  epoch), the same meaning as in the join and read replies. `last_message_sequence` is the
+  sequence of the last message the caller can see.
   """
 
   alias Narada.Chat
@@ -22,6 +26,7 @@ defmodule NaradaWeb.RoomJSON do
           last_message_at: String.t() | nil,
           last_message_preview: String.t() | nil,
           last_message_sender_id: String.t() | nil,
+          last_message_sequence: integer(),
           unread_count: integer(),
           high_water_sequence: integer(),
           last_read_sequence: integer(),
@@ -79,8 +84,9 @@ defmodule NaradaWeb.RoomJSON do
       last_message_at: latest && Timestamp.encode(latest.inserted_at),
       last_message_preview: latest && Chat.message_preview(latest),
       last_message_sender_id: latest && Chat.preview_sender_id(latest),
+      last_message_sequence: (latest && latest.sequence) || membership.history_start_sequence - 1,
       unread_count: row.visible_unread_count,
-      high_water_sequence: (latest && latest.sequence) || membership.history_start_sequence - 1,
+      high_water_sequence: membership.left_sequence || room.high_water_sequence,
       last_read_sequence: membership.last_read_sequence,
       membership_generation: membership.generation,
       history_start_sequence: membership.history_start_sequence,
@@ -140,7 +146,11 @@ defmodule NaradaWeb.RoomJSON do
 
   # `render/3` entry points. A response body is `{"data": <shape>}`.
 
-  def index(%{rooms: rows}), do: %{data: Enum.map(rows, &room/1)}
+  # The inbox is not paged yet; it carries the paging fields so it can be later without a
+  # breaking change.
+  def index(%{rooms: rows}),
+    do: %{data: Enum.map(rows, &room/1), has_more: false, next_cursor: nil}
+
   def show(%{row: row}), do: %{data: room(row)}
   def read(%{state: state}), do: %{data: read_state(state)}
   def preferences(%{member: member}), do: %{data: member_preferences(member)}

@@ -154,12 +154,9 @@ defmodule NaradaWeb.WireShapesTest do
              "last_read_sequence" => 1
            }
 
-    [with_receipts] =
-      api(u1)
-      |> get("/api/v1/rooms/#{room.id}/history")
-      |> json_response(200)
-      |> Map.fetch!("data")
-      |> Enum.map(&assert_schema(&1, "Message"))
+    history = api(u1) |> get("/api/v1/rooms/#{room.id}/history") |> json_response(200)
+    assert_schema(history, "HistoryPage")
+    [with_receipts] = history |> Map.fetch!("data") |> Enum.map(&assert_schema(&1, "Message"))
 
     assert [%{"user_id" => ^u2, "delivered_at" => _, "read_at" => _} = receipt] =
              with_receipts["receipts"]
@@ -179,6 +176,7 @@ defmodule NaradaWeb.WireShapesTest do
     page =
       api(u1) |> get("/api/v1/rooms/#{room.id}/events?after_sequence=0") |> json_response(200)
 
+    assert_schema(page, "EventsPage")
     assert [%{"type" => "message.created"} = event] = page["data"]
     assert assert_schema(event, "RoomEvent") == wire(live)
     assert_wire_timestamps(page, except: ["payload"])
@@ -191,11 +189,14 @@ defmodule NaradaWeb.WireShapesTest do
     shown = api(u1) |> get("/api/v1/rooms/#{room.id}") |> assert_response(200, "Room")
     assert shown["last_message_preview"] == "inbox"
 
-    [listed] = api(u1) |> get("/api/v1/inbox") |> json_response(200) |> Map.fetch!("data")
+    inbox = api(u1) |> get("/api/v1/inbox") |> json_response(200)
+    assert_schema(inbox, "InboxPage")
+    assert [listed] = inbox["data"]
     assert assert_schema(listed, "Room") == shown
 
     sync = api(u1) |> get("/api/v1/sync") |> json_response(200)
-    assert [synced] = sync["rooms"]
+    assert_schema(sync, "SyncPage")
+    assert [synced] = sync["data"]["rooms"]
     assert assert_schema(synced, "Room") == shown
 
     assert [%{"user_id" => _, "role" => _} = member | _] = shown["members"]

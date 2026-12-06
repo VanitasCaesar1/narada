@@ -17,7 +17,7 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
   test "sync returns a signed full cursor then incremental changed room heads", context do
     full = context.conn |> get("/api/v1/sync") |> json_response(200)
     assert full["full_resync"]
-    assert [%{"id" => room_id}] = full["rooms"]
+    assert [%{"id" => room_id}] = full["data"]["rooms"]
     assert room_id == context.room.id
 
     {:ok, _message} = Chat.send_message(context.room.id, context.peer_id, %{body: "new"})
@@ -30,7 +30,7 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
       |> json_response(200)
 
     refute incremental["full_resync"]
-    assert [%{"id" => ^room_id, "unread_count" => 1}] = incremental["rooms"]
+    assert [%{"id" => ^room_id, "unread_count" => 1}] = incremental["data"]["rooms"]
     assert incremental["next_cursor"] != full["next_cursor"]
   end
 
@@ -86,12 +86,15 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
       |> put_req_header("authorization", "Bearer #{TestToken.sign(context.user_id)}")
       |> patch("/api/v1/devices/current/checkpoints", %{
         "installation_id" => installation_id,
-        "last_applied_sync_sequence" => 1,
-        "delivered_room_sequences" => %{context.room.id => 0}
+        "delivered_room_sequences" => [%{"room_id" => context.room.id, "sequence" => 0}]
       })
-      |> json_response(200)
+      |> assert_response(200, "Device")
 
-    assert checkpointed["data"]["last_applied_sync_sequence"] == 1
+    assert checkpointed["delivered_room_sequences"] == [
+             %{"room_id" => context.room.id, "sequence" => 0}
+           ]
+
+    refute Map.has_key?(checkpointed, "last_applied_sync_sequence")
 
     assert [%{"installation_id" => ^installation_id}] =
              context.conn

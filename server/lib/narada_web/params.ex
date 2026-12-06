@@ -16,6 +16,7 @@ defmodule NaradaWeb.Params do
     * `:boolean`
     * `:integer`: a JSON integer, or digits (optionally signed) in a query, within 2^53 - 1
     * `:pos_integer`: an integer of at least 1
+    * `:non_neg_integer`: an integer of at least 0
     * `:string`: a binary; `min:` and `max:` bound its length in characters
     * `:map`: a JSON object (body only)
     * `{:enum, values}`: one of the strings in `values`
@@ -39,6 +40,7 @@ defmodule NaradaWeb.Params do
           | :boolean
           | :integer
           | :pos_integer
+          | :non_neg_integer
           | :string
           | :map
           | {:enum, [String.t()]}
@@ -69,11 +71,28 @@ defmodule NaradaWeb.Params do
     end
   end
 
+  @doc """
+  Reads the query parameter `limit` as an integer and clamps it to `1..max`; an absent one is
+  `default`. Anything that is not an integer is `{:error, :invalid_limit}`.
+  """
+  @spec limit(map(), pos_integer(), pos_integer()) :: {:ok, pos_integer()} | {:error, atom()}
+  def limit(query, default, max) when is_map(query) do
+    with {:ok, value} <-
+           fetch(query, "limit", :integer,
+             source: :query,
+             default: default,
+             reason: :invalid_limit
+           ) do
+      {:ok, value |> max(1) |> min(max)}
+    end
+  end
+
   # Body values must already have their JSON type.
   defp parse(:body, :uuid, value, _opts), do: if(uuid?(value), do: {:ok, value}, else: :error)
   defp parse(:body, :boolean, value, _opts) when is_boolean(value), do: {:ok, value}
   defp parse(:body, :integer, value, _opts), do: integer(value, -@max_integer..@max_integer)
   defp parse(:body, :pos_integer, value, _opts), do: integer(value, 1..@max_integer)
+  defp parse(:body, :non_neg_integer, value, _opts), do: integer(value, 0..@max_integer)
   defp parse(:body, :map, value, _opts) when is_map(value), do: {:ok, value}
 
   defp parse(:body, {:uuid_list, max}, value, _opts) when is_list(value),
@@ -85,8 +104,13 @@ defmodule NaradaWeb.Params do
   defp parse(:query, :boolean, "false", _opts), do: {:ok, false}
 
   defp parse(:query, type, value, _opts)
-       when type in [:integer, :pos_integer] and is_binary(value) do
-    min = if type == :pos_integer, do: 1, else: -@max_integer
+       when type in [:integer, :pos_integer, :non_neg_integer] and is_binary(value) do
+    min =
+      case type do
+        :integer -> -@max_integer
+        :non_neg_integer -> 0
+        :pos_integer -> 1
+      end
 
     if Regex.match?(@digits, value),
       do: integer(String.to_integer(value), min..@max_integer),

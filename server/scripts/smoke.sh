@@ -176,19 +176,19 @@ expect_json ".error.details.current_revision == $NEW_REV" "stale_revision should
 
 # --- 5. sync and events --------------------------------------------------------------
 
-step "5. sync cursor, high water and gap-free events"
+step "5. sync cursor and gap-free events"
 req GET /api/v1/sync "$BOB_TOKEN"
 expect_status 200
 CURSOR=$(field .next_cursor)
-HIGH_BEFORE=$(field .high_water_sequence)
 
 for n in 1 2 3; do send_text "burst $n"; done
 
 req GET "/api/v1/sync?cursor=$(jq -rn --arg c "$CURSOR" '$c|@uri')" "$BOB_TOKEN"
 expect_status 200
-HIGH_AFTER=$(field .high_water_sequence)
-[ "$HIGH_AFTER" -gt "$HIGH_BEFORE" ] \
-  || fail "the sync high water should grow ($HIGH_BEFORE -> $HIGH_AFTER)"
+jq -e --arg c "$CURSOR" '.next_cursor != $c' "$BODY" >/dev/null \
+  || fail "the cursor page should move the cursor"
+jq -e --arg id "$ROOM" '.data.rooms | map(.id) | index($id) != null' "$BODY" >/dev/null \
+  || fail "the cursor page should return the changed room"
 
 req GET "/api/v1/rooms/$ROOM/events?after_sequence=0&limit=200" "$BOB_TOKEN"
 if [ "$STATUS" = 409 ]; then

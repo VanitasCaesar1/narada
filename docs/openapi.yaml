@@ -200,7 +200,7 @@ components:
     Room:
       type: object
       description: "The room object of `/inbox`, `/sync`, `GET /rooms/{room_id}` and `inbox.updated`."
-      required: [id, kind, external_key, name, last_message_at, last_message_preview, last_message_sender_id, unread_count, high_water_sequence, last_read_sequence, membership_generation, history_start_sequence, notifications_muted, archived, hidden, members, policy]
+      required: [id, kind, external_key, name, last_message_at, last_message_preview, last_message_sender_id, last_message_sequence, unread_count, high_water_sequence, last_read_sequence, membership_generation, history_start_sequence, notifications_muted, archived, hidden, members, policy]
       properties:
         id:
           type: string
@@ -222,6 +222,10 @@ components:
         last_message_sender_id:
           type: [string, "null"]
           format: uuid
+        last_message_sequence:
+          type: integer
+          format: int64
+          description: "The sequence of the last message the caller can see, or `history_start_sequence - 1` when there is none."
         unread_count:
           type: integer
           format: int64
@@ -230,6 +234,7 @@ components:
           type: integer
           format: int64
           minimum: 0
+          description: "The ledger high water of the room (`left_sequence` for an ended membership). It has the same meaning in the join and read replies."
         last_read_sequence:
           type: integer
           format: int64
@@ -286,7 +291,7 @@ components:
     Device:
       type: object
       description: "A registered device."
-      required: [id, installation_id, platform, metadata, active, revoked_at, last_seen_at, last_applied_sync_sequence, delivered_room_sequences]
+      required: [id, installation_id, platform, metadata, active, revoked_at, last_seen_at, delivered_room_sequences]
       properties:
         id:
           type: string
@@ -307,15 +312,36 @@ components:
           type: [string, "null"]
           format: date-time
           pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
-        last_applied_sync_sequence:
+        delivered_room_sequences:
+          type: array
+          description: "The highest sequence this device has delivered per room, ordered by room id."
+          items:
+            $ref: '#/components/schemas/DeliveredRoomSequence'
+    DeliveredRoomSequence:
+      type: object
+      description: "A device's delivery checkpoint for one room."
+      required: [room_id, sequence]
+      properties:
+        room_id:
+          type: string
+          format: uuid
+        sequence:
           type: integer
           format: int64
           minimum: 0
+    DeviceCheckpoint:
+      type: object
+      description: "The body of `PATCH /devices/current/checkpoints`. A sequence below the stored one is `invalid_checkpoint`."
+      required: [installation_id]
+      properties:
+        installation_id:
+          type: string
+          minLength: 1
+          maxLength: 128
         delivered_room_sequences:
-          type: object
-          additionalProperties:
-            type: integer
-            format: int64
+          type: array
+          items:
+            $ref: '#/components/schemas/DeliveredRoomSequence'
     Attachment:
       type: object
       description: "An attachment of a message."
@@ -466,4 +492,110 @@ components:
         notifications_muted:
           type: boolean
         archived:
+          type: boolean
+    InboxPage:
+      type: object
+      description: "The body of `GET /inbox`. The inbox is not paged yet: `has_more` is false and `next_cursor` is null. This is a Page response: `next_cursor` is null exactly when `has_more` is false."
+      required: [data, has_more, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Room'
+        has_more:
+          type: boolean
+        next_cursor:
+          type: [string, "null"]
+    HistoryPage:
+      type: object
+      description: "The body of `GET /rooms/{room_id}/history`. A page sets only the cursor of its direction. `before_sequence` pages are Page responses: `next_before_sequence` is null exactly when `has_more` is false. `after_sequence` pages are Log responses: `next_after_sequence` is never null; while `has_more` is true it is the last returned sequence, otherwise it is the larger of the epoch's high water, the last returned sequence and the request cursor. An `around_sequence` page has `has_more: false` and both cursors null."
+      required: [data, has_more, next_before_sequence, next_after_sequence, history_start_sequence, history_end_sequence, membership_generation]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        has_more:
+          type: boolean
+        next_before_sequence:
+          type: [integer, "null"]
+          format: int64
+          minimum: 1
+        next_after_sequence:
+          type: [integer, "null"]
+          format: int64
+          minimum: 0
+        history_start_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        history_end_sequence:
+          type: [integer, "null"]
+          format: int64
+          description: "The last sequence of an ended membership epoch, or null for an active one."
+        membership_generation:
+          type: integer
+          format: int64
+          minimum: 1
+    EventsPage:
+      type: object
+      description: "The body of `GET /rooms/{room_id}/events`. A Log response: `next_after_sequence` is never null and the client keeps paging while `has_more` is true. While `has_more` is true it is the last returned sequence; when it is false it is the larger of the epoch's high water and the last returned sequence, so a page whose newest events were all hidden from the caller still reaches high water."
+      required: [data, has_more, next_after_sequence, high_water_sequence, event_floor_sequence, membership_generation]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomEvent'
+        has_more:
+          type: boolean
+        next_after_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        high_water_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        event_floor_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        membership_generation:
+          type: integer
+          format: int64
+          minimum: 1
+    Removal:
+      type: object
+      description: "A room the caller no longer has in the inbox. `reason` is an open enum: `left` (the membership ended) or `hidden` (the caller hid the room)."
+      required: [id, reason]
+      properties:
+        id:
+          type: string
+          format: uuid
+        reason:
+          anyOf:
+            - enum: [left, hidden]
+            - type: string
+    SyncPage:
+      type: object
+      description: "The body of `GET /sync`. A Log response: `next_cursor` is opaque and never null; keep paging while `has_more` is true. With `full_resync: true` the rooms are a snapshot of the caller's visible rooms (hidden memberships are left out); the client evicts rooms missing from the snapshot only after the last page. Every unusable cursor is `409 sync_cursor_expired`; call `/sync` again without a cursor."
+      required: [data, full_resync, next_cursor, has_more]
+      properties:
+        data:
+          type: object
+          required: [rooms, removals]
+          properties:
+            rooms:
+              type: array
+              items:
+                $ref: '#/components/schemas/Room'
+            removals:
+              type: array
+              items:
+                $ref: '#/components/schemas/Removal'
+        full_resync:
+          type: boolean
+        next_cursor:
+          type: string
+        has_more:
           type: boolean

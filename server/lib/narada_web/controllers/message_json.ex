@@ -68,7 +68,9 @@ defmodule NaradaWeb.MessageJSON do
       has_more: page.has_more,
       next_before_sequence: page.next_before_sequence,
       next_after_sequence: page.next_after_sequence,
-      history_start_sequence: page.history_start_sequence
+      history_start_sequence: page.history_start_sequence,
+      history_end_sequence: page.history_end_sequence,
+      membership_generation: page.membership_generation
     }
   end
 

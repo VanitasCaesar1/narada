@@ -18,6 +18,8 @@ curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:4000/he
 
 The first start runs the database migrations before the server listens, so the `curl` retries until it answers. This starts the server on port 4000 with Postgres 17 and an S3-compatible object store for attachments. Every credential in `server/compose.yaml` is a development literal. Never reuse them in a real deployment.
 
+The baseline migrations are edited in place until the first release. After pulling a change that touches one, recreate the development database: `mix ecto.reset` in `server/`, or `docker compose down -v` for the Compose stack.
+
 To run the end-to-end smoke test against the same stack:
 
 ```sh

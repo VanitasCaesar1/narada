@@ -5,6 +5,7 @@ defmodule Narada.Devices do
 
   alias Narada.Devices.Device
   alias Narada.Repo
+  alias NaradaWeb.Params
 
   def register(user_id, attrs) do
     installation_id = attrs["installation_id"]
@@ -103,37 +104,36 @@ defmodule Narada.Devices do
     end
   end
 
+  @doc """
+  Raises the device's delivered room sequences. `attrs["delivered_room_sequences"]` is an
+  optional list of `%{"room_id" => uuid, "sequence" => non_neg_integer}`; a sequence below the
+  stored one, or any other shape, is `{:error, :invalid_checkpoint}`.
+  """
   def checkpoint(user_id, installation_id, attrs) do
-    Repo.transaction(fn ->
-      device =
-        Repo.one(
-          from device in Device,
-            where:
-              device.user_id == ^user_id and device.installation_id == ^installation_id and
-                is_nil(device.revoked_at),
-            lock: "FOR UPDATE"
-        )
+    with {:ok, incoming} <- parse_room_sequences(attrs) do
+      Repo.transact(fn ->
+        with %Device{} = device <-
+               lock_active(user_id, installation_id) || {:error, :device_not_found},
+             {:ok, merged} <- merge_room_sequences(device.delivered_room_sequences, incoming) do
+          device
+          |> Device.changeset(%{
+            delivered_room_sequences: merged,
+            last_seen_at: DateTime.utc_now()
+          })
+          |> Repo.update()
+        end
+      end)
+    end
+  end
 
-      if is_nil(device), do: Repo.rollback(:device_not_found)
-
-      sync_sequence = attrs["last_applied_sync_sequence"] || device.last_applied_sync_sequence
-      room_sequences = attrs["delivered_room_sequences"] || %{}
-
-      with true <-
-             is_integer(sync_sequence) and sync_sequence >= device.last_applied_sync_sequence,
-           {:ok, merged} <- merge_room_sequences(device.delivered_room_sequences, room_sequences),
-           true <- sync_sequence <= Narada.Sync.current_sequence(user_id) do
-        device
-        |> Device.changeset(%{
-          last_applied_sync_sequence: sync_sequence,
-          delivered_room_sequences: merged,
-          last_seen_at: DateTime.utc_now()
-        })
-        |> Repo.update!()
-      else
-        _ -> Repo.rollback(:invalid_checkpoint)
-      end
-    end)
+  defp lock_active(user_id, installation_id) do
+    Repo.one(
+      from device in Device,
+        where:
+          device.user_id == ^user_id and device.installation_id == ^installation_id and
+            is_nil(device.revoked_at),
+        lock: "FOR UPDATE"
+    )
   end
 
   def mark_room_delivered(device_id, user_id, room_id, sequence)
@@ -165,17 +165,47 @@ defmodule Narada.Devices do
   def mark_room_delivered(_device_id, _user_id, _room_id, _sequence),
     do: {:error, :invalid_checkpoint}
 
-  defp merge_room_sequences(current, incoming) when is_map(incoming) do
-    Enum.reduce_while(incoming, {:ok, current || %{}}, fn {room_id, sequence}, {:ok, merged} ->
-      old = Map.get(merged, room_id, 0)
-
-      if match?({:ok, _}, Ecto.UUID.cast(room_id)) and is_integer(sequence) and sequence >= old do
-        {:cont, {:ok, Map.put(merged, room_id, sequence)}}
-      else
-        {:halt, {:error, :invalid_checkpoint}}
-      end
-    end)
+  defp parse_room_sequences(attrs) do
+    case Map.fetch(attrs, "delivered_room_sequences") do
+      :error -> {:ok, []}
+      {:ok, entries} when is_list(entries) -> parse_entries(entries)
+      {:ok, _other} -> {:error, :invalid_checkpoint}
+    end
   end
 
-  defp merge_room_sequences(_current, _incoming), do: {:error, :invalid_checkpoint}
+  defp parse_entries(entries) do
+    entries
+    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, acc} ->
+      case parse_entry(entry) do
+        {:ok, parsed} -> {:cont, {:ok, [parsed | acc]}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, parsed} -> {:ok, Enum.reverse(parsed)}
+      error -> error
+    end
+  end
+
+  defp parse_entry(entry) when is_map(entry) do
+    with {:ok, room_id} <-
+           Params.fetch(entry, "room_id", :uuid, required: true, reason: :invalid_checkpoint),
+         {:ok, sequence} <-
+           Params.fetch(entry, "sequence", :non_neg_integer,
+             required: true,
+             reason: :invalid_checkpoint
+           ) do
+      {:ok, {room_id, sequence}}
+    end
+  end
+
+  defp parse_entry(_entry), do: {:error, :invalid_checkpoint}
+
+  defp merge_room_sequences(current, incoming) do
+    Enum.reduce_while(incoming, {:ok, current || %{}}, fn {room_id, sequence}, {:ok, merged} ->
+      if sequence >= Map.get(merged, room_id, 0),
+        do: {:cont, {:ok, Map.put(merged, room_id, sequence)}},
+        else: {:halt, {:error, :invalid_checkpoint}}
+    end)
+  end
 end

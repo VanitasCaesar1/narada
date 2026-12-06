@@ -129,13 +129,14 @@ defmodule Narada.Ledger do
       {messages, has_more} = history_page(base, mode, cursor, limit)
 
       messages = Repo.preload(messages, [:reactions, :receipts])
+      {next_before, next_after} = history_cursors(mode, messages, has_more, cursor, high_water)
 
       {:ok,
        %{
          data: messages,
          has_more: has_more,
-         next_before_sequence: next_cursor(messages, has_more, :before),
-         next_after_sequence: next_cursor(messages, has_more, :after),
+         next_before_sequence: next_before,
+         next_after_sequence: next_after,
          history_start_sequence: member.history_start_sequence,
          history_end_sequence: member.left_sequence,
          membership_generation: member.generation
@@ -179,8 +180,7 @@ defmodule Narada.Ledger do
        %{
          data: events,
          has_more: has_more,
-         next_after_sequence:
-           if(events == [], do: after_sequence, else: List.last(events).sequence),
+         next_after_sequence: replay_cursor(events, has_more, after_sequence, high_water),
          high_water_sequence: high_water,
          event_floor_sequence: max(room.event_floor_sequence, member.joined_sequence),
          membership_generation: member.generation
@@ -323,10 +323,29 @@ defmodule Narada.Ledger do
     {before ++ following, false}
   end
 
-  defp next_cursor([], _has_more, _direction), do: nil
-  defp next_cursor(_messages, false, _direction), do: nil
-  defp next_cursor(messages, true, :before), do: hd(messages).sequence
-  defp next_cursor(messages, true, :after), do: List.last(messages).sequence
+  # A history page sets only the cursor of its direction. `before` is a Page cursor: null
+  # exactly when `has_more` is false. `after` is a Log cursor and is never null. `around`
+  # sets neither; clients page outward from its first and last message.
+  defp history_cursors(:before, [first | _], true, _cursor, _high_water),
+    do: {first.sequence, nil}
+
+  defp history_cursors(:before, _messages, _has_more, _cursor, _high_water), do: {nil, nil}
+
+  defp history_cursors(:after, messages, has_more, cursor, high_water),
+    do: {nil, log_cursor(Enum.map(messages, & &1.sequence), has_more, cursor, high_water)}
+
+  defp history_cursors(:around, _messages, _has_more, _cursor, _high_water), do: {nil, nil}
+
+  defp replay_cursor(events, has_more, after_sequence, high_water),
+    do: log_cursor(Enum.map(events, & &1.sequence), has_more, after_sequence, high_water)
+
+  # While `has_more` is true the resume position is the last returned sequence. Once the log
+  # is exhausted it is the high water, so a page whose newest rows were all hidden from the
+  # caller still reaches it.
+  defp log_cursor(sequences, true, _request_cursor, _high_water), do: List.last(sequences)
+
+  defp log_cursor(sequences, false, request_cursor, high_water),
+    do: Enum.max([high_water, request_cursor | sequences])
 
   defp check_replay_bounds(room, member, after_sequence) do
     floor = max(room.event_floor_sequence, member.joined_sequence)

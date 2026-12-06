@@ -44,22 +44,47 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def history(conn, %{"room_id" => id} = params) do
+  # History takes at most one of the three `*_sequence` cursors; the short names `before`,
+  # `after` and `around` are not aliases.
+  @history_cursors [
+    before: "before_sequence",
+    after: "after_sequence",
+    around: "around_sequence"
+  ]
+
+  def history(conn, %{"room_id" => id}) do
+    query = conn.query_params
+
     with {:ok, room} <- fetch_room(id),
-         {:ok, opts} <- history_options(params),
-         {:ok, page} <- Ledger.history(room.id, conn.assigns.current_user_id, opts) do
+         :ok <- reject_cursor_aliases(query),
+         {:ok, cursors} <- history_cursors(query),
+         {:ok, limit} <- Params.limit(query, 50, 100),
+         {:ok, generation} <- fetch_generation(query),
+         {:ok, page} <-
+           Ledger.history(
+             room.id,
+             conn.assigns.current_user_id,
+             cursors ++ [limit: limit, generation: generation]
+           ) do
       conn |> put_view(json: MessageJSON) |> render(:history, page: page)
     end
   end
 
-  def replay(conn, %{"room_id" => id} = params) do
+  def replay(conn, %{"room_id" => id}) do
+    query = conn.query_params
+
     with {:ok, room} <- fetch_room(id),
-         {:ok, after_sequence} <- required_integer(params, "after_sequence", :invalid_cursor),
-         {:ok, limit} <- optional_integer(params, "limit", :invalid_limit),
-         {:ok, generation} <- optional_integer(params, "generation", :invalid_generation),
+         {:ok, after_sequence} <-
+           Params.fetch(query, "after_sequence", :non_neg_integer,
+             source: :query,
+             required: true,
+             reason: :invalid_cursor
+           ),
+         {:ok, limit} <- Params.limit(query, 50, 100),
+         {:ok, generation} <- fetch_generation(query),
          {:ok, page} <-
            Ledger.replay(room.id, conn.assigns.current_user_id, after_sequence,
-             limit: limit || 50,
+             limit: limit,
              generation: generation
            ) do
       conn |> put_view(json: RoomEventJSON) |> render(:index, page: page)
@@ -138,7 +163,7 @@ defmodule NaradaWeb.RoomController do
 
   def search_v1(conn, %{"room_id" => id} = params) do
     with {:ok, room} <- fetch_room(id),
-         {:ok, limit} <- optional_integer(params, "limit", :invalid_limit),
+         {:ok, limit} <- Params.limit(conn.query_params, 25, 50),
          {:ok, page} <-
            Chat.search_messages_v1(room.id, conn.assigns.current_user_id,
              query: params["q"],
@@ -148,7 +173,7 @@ defmodule NaradaWeb.RoomController do
              to: params["to"],
              type: params["type"],
              around_message_id: params["around_message_id"],
-             limit: limit || 25
+             limit: limit
            ) do
       conn |> put_view(json: MessageJSON) |> render(:search, page: page)
     end
@@ -197,59 +222,38 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  # Only the `*_sequence` cursors exist; the short names are not aliases.
-  defp history_options(params) do
-    with :ok <- reject_cursor_aliases(params),
-         {:ok, before} <- optional_integer(params, "before_sequence", :invalid_cursor),
-         {:ok, after_sequence} <- optional_integer(params, "after_sequence", :invalid_cursor),
-         {:ok, around} <- optional_integer(params, "around_sequence", :invalid_cursor),
-         {:ok, limit} <- optional_integer(params, "limit", :invalid_limit),
-         {:ok, generation} <- optional_integer(params, "generation", :invalid_generation) do
-      cursors =
-        Enum.reject([before: before, after: after_sequence, around: around], &is_nil(elem(&1, 1)))
-
-      if length(cursors) <= 1 do
-        {:ok, cursors ++ [limit: limit || 50, generation: generation]}
-      else
-        {:error, :invalid_cursor}
-      end
-    end
-  end
-
-  defp reject_cursor_aliases(params) do
-    if Enum.any?(~w(before after around), &Map.has_key?(params, &1)),
+  defp reject_cursor_aliases(query) do
+    if Enum.any?(~w(before after around), &Map.has_key?(query, &1)),
       do: {:error, :invalid_cursor},
       else: :ok
   end
 
-  defp optional_integer(params, key, reason) do
-    case params[key] do
-      nil -> {:ok, nil}
-      value when is_integer(value) and value >= 0 -> {:ok, value}
-      value when is_binary(value) -> parse_nonnegative_integer(value, reason)
-      _ -> {:error, reason}
+  defp history_cursors(query) do
+    Enum.reduce_while(@history_cursors, {:ok, []}, fn {mode, key}, {:ok, acc} ->
+      case Params.fetch(query, key, :non_neg_integer, source: :query, reason: :invalid_cursor) do
+        {:ok, nil} -> {:cont, {:ok, acc}}
+        {:ok, value} -> {:cont, {:ok, [{mode, value} | acc]}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, cursors} when length(cursors) > 1 -> {:error, :invalid_cursor}
+      other -> other
     end
   end
 
-  defp required_integer(params, key, reason) do
-    case optional_integer(params, key, reason) do
-      {:ok, value} when not is_nil(value) -> {:ok, value}
-      _ -> {:error, reason}
-    end
+  defp fetch_generation(query) do
+    Params.fetch(query, "generation", :non_neg_integer,
+      source: :query,
+      reason: :invalid_generation
+    )
   end
 
   defp required_revision(params) do
-    case required_integer(params, "expected_revision", :invalid_expected_revision) do
-      {:ok, revision} when revision >= 1 -> {:ok, revision}
-      _ -> {:error, :invalid_expected_revision}
-    end
-  end
-
-  defp parse_nonnegative_integer(value, reason) do
-    case Integer.parse(value) do
-      {integer, ""} when integer >= 0 -> {:ok, integer}
-      _ -> {:error, reason}
-    end
+    Params.fetch(params, "expected_revision", :pos_integer,
+      required: true,
+      reason: :invalid_expected_revision
+    )
   end
 
   defp required_uuid(params, key) do

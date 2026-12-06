@@ -97,4 +97,23 @@ defmodule NaradaWeb.ParamsTest do
       assert query("x", :map) == {:error, :bad}
     end
   end
+
+  test "non-negative integers accept zero and refuse negatives in both sources" do
+    assert fetch(%{"k" => 0}, :non_neg_integer) == {:ok, 0}
+    assert fetch(%{"k" => -1}, :non_neg_integer) == {:error, :bad}
+    assert fetch(%{"k" => "0"}, :non_neg_integer, source: :query) == {:ok, 0}
+    assert fetch(%{"k" => "-1"}, :non_neg_integer, source: :query) == {:error, :bad}
+    assert fetch(%{"k" => "1.0"}, :non_neg_integer, source: :query) == {:error, :bad}
+  end
+
+  test "limit parses an integer and clamps it, defaulting when absent" do
+    assert Params.limit(%{}, 50, 100) == {:ok, 50}
+    assert Params.limit(%{"limit" => "7"}, 50, 100) == {:ok, 7}
+    assert Params.limit(%{"limit" => "0"}, 50, 100) == {:ok, 1}
+    assert Params.limit(%{"limit" => "-3"}, 50, 100) == {:ok, 1}
+    assert Params.limit(%{"limit" => "500"}, 50, 100) == {:ok, 100}
+
+    for bad <- ["", "x", "1.5", ["1"]],
+        do: assert(Params.limit(%{"limit" => bad}, 50, 100) == {:error, :invalid_limit})
+  end
 end
