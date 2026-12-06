@@ -1,5 +1,6 @@
 defmodule NaradaWeb.SyncDeviceControllerTest do
   use NaradaWeb.ConnCase, async: true
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.Chat
   alias Narada.TestToken
@@ -20,7 +21,7 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
     assert [%{"id" => room_id}] = full["data"]["rooms"]
     assert room_id == context.room.id
 
-    {:ok, _message} = Chat.send_message(context.room.id, context.peer_id, %{body: "new"})
+    {:ok, _message} = Chat.send_message(context.room.id, context.peer_id, %Send{body: "new"})
 
     incremental =
       context.conn

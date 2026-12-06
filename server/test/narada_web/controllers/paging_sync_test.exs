@@ -1,5 +1,7 @@
 defmodule NaradaWeb.PagingSyncTest do
   use NaradaWeb.ConnCase, async: true
+  alias Narada.Chat.MessageParams
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.{Chat, Ledger, Repo}
   alias Narada.Chat.Room
@@ -36,7 +38,7 @@ defmodule NaradaWeb.PagingSyncTest do
     end
 
     test "an integer limit is clamped to its range", ctx do
-      for body <- ~w(a b c), do: Chat.send_message(ctx.room.id, ctx.peer_id, %{body: body})
+      for body <- ~w(a b c), do: Chat.send_message(ctx.room.id, ctx.peer_id, %Send{body: body})
 
       zero = ctx.conn |> get("/api/v1/rooms/#{ctx.room.id}/history?limit=0") |> json_response(200)
       assert length(zero["data"]) == 1
@@ -54,7 +56,7 @@ defmodule NaradaWeb.PagingSyncTest do
   describe "history" do
     setup ctx do
       for body <- ~w(one two three four),
-          do: Chat.send_message(ctx.room.id, ctx.peer_id, %{body: body})
+          do: Chat.send_message(ctx.room.id, ctx.peer_id, %Send{body: body})
 
       :ok
     end
@@ -142,7 +144,7 @@ defmodule NaradaWeb.PagingSyncTest do
 
     test "a cursor page moves the cursor and returns the changed room", ctx do
       first = ctx.conn |> get("/api/v1/sync") |> json_response(200)
-      {:ok, _} = Chat.send_message(ctx.room.id, ctx.peer_id, %{body: "hello"})
+      {:ok, _} = Chat.send_message(ctx.room.id, ctx.peer_id, %Send{body: "hello"})
 
       page =
         ctx.conn
@@ -190,13 +192,18 @@ defmodule NaradaWeb.PagingSyncTest do
     end
 
     test "a changed room whose membership is hidden is reported as a removal", ctx do
-      {:ok, message} = Chat.send_message(ctx.room.id, ctx.peer_id, %{body: "hello"})
+      {:ok, message} = Chat.send_message(ctx.room.id, ctx.peer_id, %Send{body: "hello"})
       {:ok, _} = Chat.hide_room(ctx.room.id, ctx.user_id)
       first = ctx.conn |> get("/api/v1/sync") |> json_response(200)
 
       # A reaction changes the room for every member without un-hiding it.
       {:ok, _} =
-        Chat.set_reaction(message.id, ctx.peer_id, "👍", true, ctx.room.id, Ecto.UUID.generate())
+        Chat.set_reaction(ctx.peer_id, ctx.room.id, %MessageParams.Reaction{
+          operation_id: Ecto.UUID.generate(),
+          message_id: message.id,
+          emoji: "👍",
+          present: true
+        })
 
       page =
         ctx.conn
@@ -223,7 +230,7 @@ defmodule NaradaWeb.PagingSyncTest do
 
   describe "room" do
     test "high_water_sequence is the ledger high water, last_message_sequence is not", ctx do
-      {:ok, message} = Chat.send_message(ctx.room.id, ctx.peer_id, %{body: "react to me"})
+      {:ok, message} = Chat.send_message(ctx.room.id, ctx.peer_id, %Send{body: "react to me"})
 
       before_reaction =
         ctx.conn |> get("/api/v1/rooms/#{ctx.room.id}") |> assert_response(200, "Room")
@@ -232,14 +239,12 @@ defmodule NaradaWeb.PagingSyncTest do
       assert before_reaction["last_message_sequence"] == message.sequence
 
       assert {:ok, _} =
-               Chat.set_reaction(
-                 message.id,
-                 ctx.user_id,
-                 "👍",
-                 true,
-                 ctx.room.id,
-                 Ecto.UUID.generate()
-               )
+               Chat.set_reaction(ctx.user_id, ctx.room.id, %MessageParams.Reaction{
+                 operation_id: Ecto.UUID.generate(),
+                 message_id: message.id,
+                 emoji: "👍",
+                 present: true
+               })
 
       after_reaction =
         ctx.conn |> get("/api/v1/rooms/#{ctx.room.id}") |> assert_response(200, "Room")

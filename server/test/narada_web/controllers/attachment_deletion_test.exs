@@ -1,5 +1,6 @@
 defmodule NaradaWeb.AttachmentDeletionTest do
   use NaradaWeb.ConnCase, async: false
+  alias Narada.Chat.MessageParams.Send
   use Oban.Testing, repo: Narada.Repo
 
   import ExUnit.CaptureLog
@@ -307,7 +308,7 @@ defmodule NaradaWeb.AttachmentDeletionTest do
         body: :binary.copy("b", 128)
       )
 
-    {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "private attachment"})
+    {:ok, message} = Chat.send_message(room.id, owner_id, %Send{body: "private attachment"})
 
     {:ok, [attachment]} =
       Attachments.attach(message.id, owner_id, [allocation.id], Ecto.UUID.generate())

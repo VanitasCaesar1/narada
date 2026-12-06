@@ -4,6 +4,7 @@ defmodule NaradaWeb.PolicyStatusTest do
   path that can carry it. Not async, because the `not_permitted` rows set a Policy override.
   """
   use NaradaWeb.ConnCase, async: false
+  alias Narada.Chat.MessageParams.Send
 
   import Ecto.Query, only: [from: 2]
 
@@ -25,7 +26,10 @@ defmodule NaradaWeb.PolicyStatusTest do
 
         assert %{"error" => %{"code" => ^code, "status" => 403}} =
                  conn
-                 |> post("/api/v1/rooms/#{room.id}/messages", %{"body" => "x"})
+                 |> post("/api/v1/rooms/#{room.id}/messages", %{
+                   "body" => "x",
+                   "client_message_id" => Ecto.UUID.generate()
+                 })
                  |> json_response(403)
       end
     end
@@ -178,7 +182,7 @@ defmodule NaradaWeb.PolicyStatusTest do
       %{conn: conn, room: room, user: user} = scenario(nil)
 
       {:ok, managed, :created} =
-        Chat.send_server_message(room, user, %{body: "sys", silent: true, type: "text"})
+        Chat.send_server_message(room, user, %Send{body: "sys", silent: true, type: "system"})
 
       assert_status(
         patch(
@@ -222,7 +226,7 @@ defmodule NaradaWeb.PolicyStatusTest do
     Application.delete_env(:narada, Narada.Policy)
     user = Ecto.UUID.generate()
     room = direct_room_fixture(user, Ecto.UUID.generate())
-    {:ok, message} = Chat.send_message(room.id, user, %{body: "hello"})
+    {:ok, message} = Chat.send_message(room.id, user, %Send{body: "hello"})
     room = apply_reason(reason, room, user)
     %{conn: authed(user), room: room, message: message, user: user}
   end
@@ -234,7 +238,7 @@ defmodule NaradaWeb.PolicyStatusTest do
 
     allocation = verified_upload!(room.id, user)
 
-    {:ok, message} = Chat.send_message(room.id, user, %{body: "with file"})
+    {:ok, message} = Chat.send_message(room.id, user, %Send{body: "with file"})
 
     {:ok, [attachment]} =
       Attachments.attach(message.id, user, [allocation.id], Ecto.UUID.generate())

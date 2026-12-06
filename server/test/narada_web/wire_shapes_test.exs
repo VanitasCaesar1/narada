@@ -5,6 +5,7 @@ defmodule NaradaWeb.WireShapesTest do
   timestamps) hold for public bodies.
   """
   use NaradaWeb.ChannelCase, async: false
+  alias Narada.Chat.MessageParams.Send
 
   import Phoenix.ConnTest, except: [connect: 3]
   import Plug.Conn, only: [put_req_header: 3]
@@ -44,7 +45,6 @@ defmodule NaradaWeb.WireShapesTest do
       "type" => "text",
       "custom" => %{},
       "silent" => false,
-      "reply_to_id" => nil,
       "client_message_id" => Ecto.UUID.generate()
     }
 
@@ -83,7 +83,7 @@ defmodule NaradaWeb.WireShapesTest do
     assert http["deleted_at"]
 
     # read
-    {:ok, theirs} = Chat.send_message(room.id, u2, %{body: "read me"})
+    {:ok, theirs} = Chat.send_message(room.id, u2, %Send{body: "read me"})
     {_reply, socket1} = join_room(u1, room.id)
 
     http =
@@ -99,7 +99,7 @@ defmodule NaradaWeb.WireShapesTest do
 
   test "typing, hide and delivered reply with an empty object", ctx do
     %{u1: u1, u2: u2, room: room} = ctx
-    {:ok, theirs} = Chat.send_message(room.id, u2, %{body: "hi"})
+    {:ok, theirs} = Chat.send_message(room.id, u2, %Send{body: "hi"})
     {_reply, socket} = join_room(u1, room.id)
 
     assert reply!(socket, "typing", %{"typing" => true}) == %{}
@@ -110,7 +110,7 @@ defmodule NaradaWeb.WireShapesTest do
 
   test "the join reply validates and read_watermarks is an array", ctx do
     %{u1: u1, u2: u2, room: room} = ctx
-    {:ok, theirs} = Chat.send_message(room.id, u2, %{body: "hi"})
+    {:ok, theirs} = Chat.send_message(room.id, u2, %Send{body: "hi"})
     {:ok, _} = Chat.mark_read(theirs.id, u1, room.id)
 
     {reply, _socket} = join_room(u1, room.id)
@@ -134,7 +134,7 @@ defmodule NaradaWeb.WireShapesTest do
     %{u1: u1, u2: u2, room: room} = ctx
     {_reply, _socket} = join_room(u1, room.id)
     {_reply, socket2} = join_room(u2, room.id)
-    {:ok, message} = Chat.send_message(room.id, u1, %{body: "hello"})
+    {:ok, message} = Chat.send_message(room.id, u1, %Send{body: "hello"})
 
     assert reply!(socket2, "receipt:delivered", %{"message_id" => message.id}) == %{}
     assert_push "receipt.delivered", delivered, 5_000
@@ -168,7 +168,7 @@ defmodule NaradaWeb.WireShapesTest do
   test "events validate as RoomEvent in replay and live", ctx do
     %{u1: u1, room: room} = ctx
     {_reply, _socket} = join_room(u1, room.id)
-    {:ok, _message} = Chat.send_message(room.id, u1, %{body: "event"})
+    {:ok, _message} = Chat.send_message(room.id, u1, %Send{body: "event"})
 
     assert_push "room.event", live, 5_000
     assert_schema(live, "RoomEvent")
@@ -184,7 +184,7 @@ defmodule NaradaWeb.WireShapesTest do
 
   test "GET /api/v1/rooms/:id, /api/v1/inbox and /sync items validate against Room", ctx do
     %{u1: u1, u2: u2, room: room} = ctx
-    {:ok, _} = Chat.send_message(room.id, u2, %{body: "inbox"})
+    {:ok, _} = Chat.send_message(room.id, u2, %Send{body: "inbox"})
 
     shown = api(u1) |> get("/api/v1/rooms/#{room.id}") |> assert_response(200, "Room")
     assert shown["last_message_preview"] == "inbox"

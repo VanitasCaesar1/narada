@@ -1,5 +1,6 @@
 defmodule NaradaWeb.ReportControllerTest do
   use NaradaWeb.ConnCase, async: false
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.Chat
   alias Narada.Reports.Report
@@ -11,7 +12,7 @@ defmodule NaradaWeb.ReportControllerTest do
 
     room = direct_room_fixture(sender_id, member_id)
 
-    {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "private report body"})
+    {:ok, message} = Chat.send_message(room.id, sender_id, %Send{body: "private report body"})
 
     member_conn =
       conn

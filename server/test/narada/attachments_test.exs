@@ -1,5 +1,6 @@
 defmodule Narada.AttachmentsTest do
   use Narada.DataCase, async: false
+  alias Narada.Chat.MessageParams.Send
   use Oban.Testing, repo: Narada.Repo
 
   alias Narada.{Attachments, Chat, Repo}
@@ -34,14 +35,14 @@ defmodule Narada.AttachmentsTest do
     assert {:ok, %UploadSession{state: "verified"}} =
              Attachments.complete(allocation.id, sender_id)
 
-    {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "attachment follows"})
+    {:ok, message} = Chat.send_message(room.id, sender_id, %Send{body: "attachment follows"})
 
     assert {:ok, [attachment]} =
              Attachments.attach(message.id, sender_id, [allocation.id], Ecto.UUID.generate())
 
     assert attachment.checksum_sha256 == attrs["checksum_sha256"]
     persisted_message = Narada.Repo.get!(Narada.Chat.Message, message.id)
-    assert persisted_message.custom["attachment_id"] == attachment.id
+    refute Map.has_key?(persisted_message.custom, "attachment_id")
     assert persisted_message.custom["attachment_ids"] == [attachment.id]
 
     assert {:ok, download} = Attachments.authorize_download(attachment.id, recipient_id)
@@ -218,7 +219,7 @@ defmodule Narada.AttachmentsTest do
     end)
 
     allocation = verified_upload!(room.id, sender_id)
-    {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "locked"})
+    {:ok, message} = Chat.send_message(room.id, sender_id, %Send{body: "locked"})
 
     {:ok, {:ok, task}} =
       Repo.transaction(fn ->
@@ -247,7 +248,7 @@ defmodule Narada.AttachmentsTest do
     sender_id = Ecto.UUID.generate()
     room = direct_room_fixture(sender_id, Ecto.UUID.generate())
     allocation = verified_upload!(room.id, sender_id)
-    {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "file"})
+    {:ok, message} = Chat.send_message(room.id, sender_id, %Send{body: "file"})
 
     {:ok, [attachment]} =
       Attachments.attach(message.id, sender_id, [allocation.id], Ecto.UUID.generate())
@@ -284,7 +285,7 @@ defmodule Narada.AttachmentsTest do
     room = direct_room_fixture(owner_id, other_id)
 
     allocation = verified_upload!(room.id, owner_id)
-    {:ok, other_message} = Chat.send_message(room.id, other_id, %{body: "not yours"})
+    {:ok, other_message} = Chat.send_message(room.id, other_id, %Send{body: "not yours"})
 
     assert {:error, :message_not_found} =
              Attachments.attach(
@@ -294,7 +295,7 @@ defmodule Narada.AttachmentsTest do
                Ecto.UUID.generate()
              )
 
-    {:ok, own_message} = Chat.send_message(room.id, owner_id, %{body: "deleted"})
+    {:ok, own_message} = Chat.send_message(room.id, owner_id, %Send{body: "deleted"})
     own_message |> Message.changeset(%{deleted_at: DateTime.utc_now()}) |> Repo.update!()
 
     assert {:error, :message_not_found} =
@@ -308,7 +309,7 @@ defmodule Narada.AttachmentsTest do
     other_room = direct_room_fixture(owner_id, Ecto.UUID.generate())
 
     other_allocation = verified_upload!(other_room.id, owner_id)
-    {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "wrong room"})
+    {:ok, message} = Chat.send_message(room.id, owner_id, %Send{body: "wrong room"})
 
     assert {:error, :upload_invalid_state} =
              Attachments.attach(
@@ -324,7 +325,7 @@ defmodule Narada.AttachmentsTest do
     room = direct_room_fixture(owner_id, Ecto.UUID.generate())
 
     second = verified_upload!(room.id, owner_id, filename: "second.pdf")
-    {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "files"})
+    {:ok, message} = Chat.send_message(room.id, owner_id, %Send{body: "files"})
 
     freeze_room!(room)
 

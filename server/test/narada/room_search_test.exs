@@ -1,5 +1,6 @@
 defmodule Narada.RoomSearchTest do
   use Narada.DataCase, async: true
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.Chat
 
@@ -9,9 +10,9 @@ defmodule Narada.RoomSearchTest do
 
     room = direct_room_fixture(first_author, second_author)
 
-    {:ok, first} = Chat.send_message(room.id, first_author, %{body: "needle one"})
-    {:ok, second} = Chat.send_message(room.id, second_author, %{body: "needle two"})
-    {:ok, _third} = Chat.send_message(room.id, first_author, %{body: "needle three"})
+    {:ok, first} = Chat.send_message(room.id, first_author, %Send{body: "needle one"})
+    {:ok, second} = Chat.send_message(room.id, second_author, %Send{body: "needle two"})
+    {:ok, _third} = Chat.send_message(room.id, first_author, %Send{body: "needle three"})
 
     assert {:ok, page} =
              Chat.search_messages_v1(room.id, second_author,

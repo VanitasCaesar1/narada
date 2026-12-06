@@ -245,10 +245,7 @@ defmodule Narada.Attachments do
 
               message
               |> Message.changeset(%{
-                custom:
-                  (message.custom || %{})
-                  |> Map.put("attachment_id", List.first(attachment_ids))
-                  |> Map.put("attachment_ids", attachment_ids),
+                custom: Map.put(message.custom || %{}, "attachment_ids", attachment_ids),
                 last_event_sequence: ledger.sequence
               })
               |> Repo.update!()
@@ -519,6 +516,10 @@ defmodule Narada.Attachments do
     |> repo.all()
   end
 
+  # The delete order of `Chat.delete_message/3`, for the attachment's message: membership and
+  # the attachment itself (both `attachment_not_found`, so a stranger learns nothing), a system
+  # message, ownership (`attachment_not_found`), an attachment already deleted (its result),
+  # then the message rules and `Policy`.
   defp request_user_deletion(attachment_id, user_id) do
     query =
       from attachment in Attachment,
@@ -530,24 +531,39 @@ defmodule Narada.Attachments do
         on:
           member.room_id == attachment.room_id and member.user_id == ^user_id and
             is_nil(member.left_sequence),
-        where: attachment.id == ^attachment_id and attachment.owner_id == ^user_id,
+        where: attachment.id == ^attachment_id,
         lock: "FOR UPDATE",
         select: {attachment, message, room}
 
     case Repo.one(query) do
-      {%Attachment{deletion_state: "active"} = attachment, message, room} ->
-        case Chat.authorize_message_deletion(message, room, user_id) do
-          :ok -> request_deletion(attachment, user_id)
+      {%Attachment{} = attachment, message, room} ->
+        with :ok <- reject_system_message(message),
+             :ok <- check_owner(attachment, user_id),
+             :ok <- authorize_deletion(attachment, message, room, user_id) do
+          if attachment.deletion_state == "active",
+            do: request_deletion(attachment, user_id),
+            else: deletion_result(attachment)
+        else
           {:error, reason} -> Repo.rollback(reason)
         end
-
-      {%Attachment{} = attachment, _message, _room} ->
-        deletion_result(attachment)
 
       nil ->
         Repo.rollback(:attachment_not_found)
     end
   end
+
+  # An attachment that is no longer active has nothing left to authorize: the caller gets the
+  # result of the deletion that is already under way or done.
+  defp authorize_deletion(%Attachment{deletion_state: "active"}, message, room, user_id),
+    do: Chat.authorize_message_deletion(message, room, user_id)
+
+  defp authorize_deletion(_attachment, _message, _room, _user_id), do: :ok
+
+  defp reject_system_message(message),
+    do: if(Chat.system_message?(message), do: {:error, :system_message}, else: :ok)
+
+  defp check_owner(%Attachment{owner_id: user_id}, user_id), do: :ok
+  defp check_owner(_attachment, _user_id), do: {:error, :attachment_not_found}
 
   defp request_system_deletion(attachment_id) do
     case Repo.one(

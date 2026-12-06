@@ -2,6 +2,7 @@ defmodule NaradaWeb.Admin.MessageController do
   use NaradaWeb, :controller
 
   alias Narada.{Accounts, Chat}
+  alias Narada.Chat.MessageParams.Send
 
   action_fallback NaradaWeb.FallbackController
 
@@ -46,7 +47,7 @@ defmodule NaradaWeb.Admin.MessageController do
 
     if errors == [] do
       {:ok,
-       %{
+       %Send{
          type: type,
          body: body,
          custom: custom,

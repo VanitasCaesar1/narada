@@ -4,6 +4,7 @@ defmodule NaradaWeb.AttachmentControllerTest do
   tests unset the storage adapter.
   """
   use NaradaWeb.ConnCase, async: false
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.{Attachments, Chat, TestToken}
   alias Narada.Storage.Memory
@@ -50,7 +51,7 @@ defmodule NaradaWeb.AttachmentControllerTest do
     assert %{"data" => %{"state" => "verified"}} =
              conn |> post(~p"/api/v1/uploads/#{allocation["id"]}/complete") |> json_response(200)
 
-    {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "file"})
+    {:ok, message} = Chat.send_message(room.id, owner_id, %Send{body: "file"})
 
     [attachment] =
       conn
@@ -84,7 +85,7 @@ defmodule NaradaWeb.AttachmentControllerTest do
   } do
     for {type, disposition} <- [{"image/png", "inline"}, {"application/pdf", "attachment"}] do
       allocation = verified_upload!(room.id, owner_id, content_type: type)
-      {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "file"})
+      {:ok, message} = Chat.send_message(room.id, owner_id, %Send{body: "file"})
 
       {:ok, [attachment]} =
         Attachments.attach(message.id, owner_id, [allocation.id], Ecto.UUID.generate())
@@ -153,7 +154,7 @@ defmodule NaradaWeb.AttachmentControllerTest do
     room: room
   } do
     allocation = verified_upload!(room.id, owner_id)
-    {:ok, message} = Chat.send_message(room.id, owner_id, %{body: "file"})
+    {:ok, message} = Chat.send_message(room.id, owner_id, %Send{body: "file"})
 
     {:ok, [attachment]} =
       Attachments.attach(message.id, owner_id, [allocation.id], Ecto.UUID.generate())

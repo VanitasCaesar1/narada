@@ -2,7 +2,7 @@ defmodule NaradaWeb.RoomController do
   use NaradaWeb, :controller
   alias Narada.Chat
   alias Narada.Ledger
-  alias NaradaWeb.{MessageJSON, Params, RoomEventJSON, RoomJSON}
+  alias NaradaWeb.{MessageJSON, MessageParams, Params, RoomEventJSON, RoomJSON}
 
   action_fallback NaradaWeb.FallbackController
 
@@ -31,12 +31,10 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def send_message(conn, %{"room_id" => id} = params) do
-    attrs =
-      Map.take(params, ["body", "type", "custom", "silent", "reply_to_id", "client_message_id"])
-
+  def send_message(conn, %{"room_id" => id}) do
     with {:ok, room} <- fetch_room(id),
-         {:ok, msg} <- Chat.send_message(room.id, conn.assigns.current_user_id, attrs) do
+         {:ok, params} <- MessageParams.send(request_params(conn)),
+         {:ok, msg} <- Chat.send_message(room.id, conn.assigns.current_user_id, params) do
       conn
       |> put_status(:created)
       |> put_view(json: MessageJSON)
@@ -91,57 +89,29 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def edit_message(conn, %{"room_id" => id, "message_id" => message_id} = params) do
+  def edit_message(conn, %{"room_id" => id, "message_id" => message_id}) do
     with {:ok, room} <- fetch_room(id),
-         {:ok, expected_revision} <- required_revision(params),
-         {:ok, operation_id} <- required_uuid(params, "operation_id"),
-         {:ok, body} <- required_body(params),
-         {:ok, message} <-
-           Chat.edit_message(
-             message_id,
-             conn.assigns.current_user_id,
-             room.id,
-             body,
-             expected_revision,
-             operation_id
-           ) do
+         {:ok, params} <- MessageParams.edit(request_params(conn), message_id),
+         {:ok, message} <- Chat.edit_message(conn.assigns.current_user_id, room.id, params) do
       conn |> put_view(json: MessageJSON) |> render(:show, message: message)
     end
   end
 
-  def delete_message(conn, %{"room_id" => id, "message_id" => message_id} = params) do
+  def delete_message(conn, %{"room_id" => id, "message_id" => message_id}) do
     with {:ok, room} <- fetch_room(id),
-         {:ok, expected_revision} <- required_revision(params),
-         {:ok, operation_id} <- required_uuid(params, "operation_id"),
-         {:ok, message} <-
-           Chat.delete_message(
-             message_id,
-             conn.assigns.current_user_id,
-             room.id,
-             expected_revision,
-             operation_id
-           ) do
+         {:ok, params} <- MessageParams.delete(request_params(conn), message_id),
+         {:ok, message} <- Chat.delete_message(conn.assigns.current_user_id, room.id, params) do
       conn |> put_view(json: MessageJSON) |> render(:show, message: message)
     end
   end
 
-  def set_reaction(conn, %{"room_id" => id, "message_id" => message_id} = params) do
+  def set_reaction(conn, %{"room_id" => id, "message_id" => message_id}) do
     with {:ok, room} <- fetch_room(id),
-         {:ok, operation_id} <- required_uuid(params, "operation_id"),
-         {:ok, emoji} <- required_emoji(params),
-         {:ok, present} <- required_boolean(params, "present"),
-         {:ok, state} <-
-           Chat.set_reaction(
-             message_id,
-             conn.assigns.current_user_id,
-             emoji,
-             present,
-             room.id,
-             operation_id
-           ) do
+         {:ok, params} <- MessageParams.reaction(request_params(conn), message_id),
+         {:ok, state} <- Chat.set_reaction(conn.assigns.current_user_id, room.id, params) do
       conn
       |> put_view(json: MessageJSON)
-      |> render(:reaction_set, state: state, present: present)
+      |> render(:reaction_set, state: state, present: params.present)
     end
   end
 
@@ -249,30 +219,6 @@ defmodule NaradaWeb.RoomController do
     )
   end
 
-  defp required_revision(params) do
-    Params.fetch(params, "expected_revision", :pos_integer,
-      required: true,
-      reason: :invalid_expected_revision
-    )
-  end
-
-  defp required_uuid(params, key) do
-    case Ecto.UUID.cast(params[key]) do
-      {:ok, uuid} -> {:ok, uuid}
-      :error -> {:error, :invalid_operation_id}
-    end
-  end
-
-  defp required_body(%{"body" => body}) when is_binary(body), do: {:ok, body}
-  defp required_body(_params), do: {:error, :invalid_payload}
-
-  defp required_emoji(%{"emoji" => emoji}) when is_binary(emoji) and emoji != "", do: {:ok, emoji}
-  defp required_emoji(_params), do: {:error, :invalid_reaction}
-
-  defp required_boolean(params, key) do
-    case params[key] do
-      value when is_boolean(value) -> {:ok, value}
-      _ -> {:error, :invalid_payload}
-    end
-  end
+  # Body fields and path parameters in one map; `conn.params` is not used.
+  defp request_params(conn), do: Map.merge(conn.body_params, conn.path_params)
 end

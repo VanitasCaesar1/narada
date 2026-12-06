@@ -9,6 +9,8 @@ defmodule Narada.Fixtures do
   """
 
   alias Narada.{Chat, Devices, Repo}
+  alias Narada.Chat.Message
+  alias Narada.Chat.MessageParams.{Delete, Edit}
 
   @doc """
   Creates a room. `attrs` takes the `Chat.create_room/2` room attributes, `kind` among them
@@ -121,4 +123,33 @@ defmodule Narada.Fixtures do
     do: raise(ArgumentError, "fixture role must be member or admin, got: #{inspect(role)}")
 
   defp member_attrs(%{} = member), do: Map.put(member, :role, "member")
+
+  @doc """
+  Edits `message_id` as `user_id` in `room_id` at the message's current revision, with a new
+  operation id. `opts` takes `:revision` and `:operation_id` to override either.
+  """
+  def edit_message(message_id, user_id, room_id, body, opts \\ []) do
+    Chat.edit_message(user_id, room_id, %Edit{
+      operation_id: Keyword.get_lazy(opts, :operation_id, &Ecto.UUID.generate/0),
+      message_id: message_id,
+      expected_revision: Keyword.get_lazy(opts, :revision, fn -> revision!(message_id) end),
+      body: body
+    })
+  end
+
+  @doc "Deletes `message_id` as `user_id` the way `edit_message/5` edits it."
+  def delete_message(message_id, user_id, room_id, opts \\ []) do
+    Chat.delete_message(user_id, room_id, %Delete{
+      operation_id: Keyword.get_lazy(opts, :operation_id, &Ecto.UUID.generate/0),
+      message_id: message_id,
+      expected_revision: Keyword.get_lazy(opts, :revision, fn -> revision!(message_id) end)
+    })
+  end
+
+  defp revision!(message_id) do
+    case Repo.get(Message, message_id) do
+      %Message{revision: revision} -> revision
+      nil -> 1
+    end
+  end
 end

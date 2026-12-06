@@ -1,5 +1,6 @@
 defmodule NaradaWeb.InboxChannelTest do
   use NaradaWeb.ChannelCase, async: false
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.Chat
   alias NaradaWeb.UserSocket
@@ -28,7 +29,7 @@ defmodule NaradaWeb.InboxChannelTest do
     %{socket: socket, room: room, user_id: user_id, peer_id: peer_id} = context
     assert {:ok, _, _socket} = subscribe_and_join(socket, "inbox:#{user_id}", %{})
 
-    {:ok, message} = Chat.send_message(room.id, peer_id, %{body: "inbox hello"})
+    {:ok, message} = Chat.send_message(room.id, peer_id, %Send{body: "inbox hello"})
 
     assert_push "inbox.updated", %{
       id: room_id,

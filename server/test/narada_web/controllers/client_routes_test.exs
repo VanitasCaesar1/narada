@@ -1,5 +1,6 @@
 defmodule NaradaWeb.ClientRoutesTest do
   use NaradaWeb.ConnCase, async: true
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.{Accounts, Chat, TestToken}
 
@@ -342,7 +343,10 @@ defmodule NaradaWeb.ClientRoutesTest do
       room = direct_room_fixture(user, peer)
 
       {:ok, message} =
-        Chat.send_message(room.id, peer, %{body: "hi", client_message_id: Ecto.UUID.generate()})
+        Chat.send_message(room.id, peer, %Send{
+          body: "hi",
+          client_message_id: Ecto.UUID.generate()
+        })
 
       conn = authed(conn, user)
 

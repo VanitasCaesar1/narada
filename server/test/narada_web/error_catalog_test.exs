@@ -5,6 +5,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
   object. Not async: two tests change application config.
   """
   use NaradaWeb.ChannelCase, async: false
+  alias Narada.Chat.MessageParams.Send
   import Plug.Conn, only: [put_req_header: 3, get_resp_header: 2]
   import Phoenix.ConnTest, except: [connect: 2, connect: 3]
 
@@ -186,7 +187,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
     end
 
     test "403 forbidden", %{conn: conn, peer: peer, room: room} do
-      {:ok, message} = Chat.send_message(room.id, peer, %{body: "theirs"})
+      {:ok, message} = Chat.send_message(room.id, peer, %Send{body: "theirs"})
 
       body =
         conn
@@ -206,7 +207,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
     end
 
     test "409 stale_revision with details", %{conn: conn, user: user, room: room} do
-      {:ok, message} = Chat.send_message(room.id, user, %{body: "mine"})
+      {:ok, message} = Chat.send_message(room.id, user, %Send{body: "mine"})
 
       body =
         conn
@@ -356,7 +357,10 @@ defmodule NaradaWeb.ErrorCatalogTest do
 
       {:ok, socket} = connect(UserSocket, %{}, socket_params(user))
       {:ok, _, socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
-      ref = push(socket, "message:send", %{"body" => "x"})
+
+      ref =
+        push(socket, "message:send", %{"body" => "x", "client_message_id" => Ecto.UUID.generate()})
+
       assert_reply ref, :error, reply, 5_000
 
       assert wire(reply) == http["error"]
@@ -369,7 +373,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
       member = Ecto.UUID.generate()
       stranger = Ecto.UUID.generate()
       room = group_room_fixture(admin, [member])
-      {:ok, message} = Chat.send_message(room.id, member, %{body: "hello"})
+      {:ok, message} = Chat.send_message(room.id, member, %Send{body: "hello"})
       %{admin: admin, member: member, stranger: stranger, room: room, message: message}
     end
 
@@ -379,7 +383,12 @@ defmodule NaradaWeb.ErrorCatalogTest do
       read = post(conn, "/api/v1/rooms/#{ctx.room.id}/read", %{"message_id" => ctx.message.id})
       assert_object(json_response(read, 404), "room_not_found", 404, %{})
 
-      send = post(conn, "/api/v1/rooms/#{ctx.room.id}/messages", %{"body" => "x"})
+      send =
+        post(conn, "/api/v1/rooms/#{ctx.room.id}/messages", %{
+          "body" => "x",
+          "client_message_id" => Ecto.UUID.generate()
+        })
+
       assert_object(json_response(send, 404), "room_not_found", 404, %{})
 
       remove = delete(conn, "/api/v1/rooms/#{ctx.room.id}/members/#{ctx.member}")
@@ -403,7 +412,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
 
     test "a receipt for a message in another room is message_not_found", ctx do
       other = group_room_fixture(ctx.member, [ctx.admin])
-      {:ok, foreign} = Chat.send_message(other.id, ctx.admin, %{body: "elsewhere"})
+      {:ok, foreign} = Chat.send_message(other.id, ctx.admin, %Send{body: "elsewhere"})
 
       read =
         post(authed(ctx.member), "/api/v1/rooms/#{ctx.room.id}/read", %{
@@ -441,7 +450,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
 
     test "deleting another user's attachment is attachment_not_found", ctx do
       allocation = verified_upload!(ctx.room.id, ctx.owner)
-      {:ok, message} = Chat.send_message(ctx.room.id, ctx.owner, %{body: "file"})
+      {:ok, message} = Chat.send_message(ctx.room.id, ctx.owner, %Send{body: "file"})
 
       {:ok, [attachment]} =
         Attachments.attach(message.id, ctx.owner, [allocation.id], Ecto.UUID.generate())
@@ -452,7 +461,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
 
     test "attaching to another user's message is message_not_found", ctx do
       allocation = verified_upload!(ctx.room.id, ctx.owner)
-      {:ok, theirs} = Chat.send_message(ctx.room.id, ctx.other, %{body: "theirs"})
+      {:ok, theirs} = Chat.send_message(ctx.room.id, ctx.other, %Send{body: "theirs"})
 
       conn =
         post(authed(ctx.owner), "/api/v1/messages/#{theirs.id}/attachments", %{
@@ -465,7 +474,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
 
     test "attach names a reason for every malformed input", ctx do
       allocation = verified_upload!(ctx.room.id, ctx.owner)
-      {:ok, message} = Chat.send_message(ctx.room.id, ctx.owner, %{body: "mine"})
+      {:ok, message} = Chat.send_message(ctx.room.id, ctx.owner, %Send{body: "mine"})
       op = Ecto.UUID.generate()
 
       assert {:error, :invalid_operation_id} =

@@ -1,5 +1,6 @@
 defmodule Narada.ChatTest do
   use Narada.DataCase, async: false
+  alias Narada.Chat.MessageParams.Send
   alias Narada.Chat
   alias Narada.Ledger
   alias NaradaWeb.RoomJSON
@@ -20,7 +21,7 @@ defmodule Narada.ChatTest do
   test "a 9,000-character random body sends", %{room: room, u1: u1} do
     body = Base.encode64(:crypto.strong_rand_bytes(6_750))
     assert String.length(body) == 9_000
-    assert {:ok, message} = Chat.send_message(room.id, u1, %{body: body})
+    assert {:ok, message} = Chat.send_message(room.id, u1, %Send{body: body})
     assert message.body == body
   end
 
@@ -31,13 +32,13 @@ defmodule Narada.ChatTest do
   } do
     family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"
     body = String.duplicate(family, 120)
-    assert {:ok, _message} = Chat.send_message(room.id, u1, %{body: body})
+    assert {:ok, _message} = Chat.send_message(room.id, u1, %Send{body: body})
     row = Enum.find(Chat.list_inbox(u2), &(&1.room.id == room.id))
     assert RoomJSON.room(row).last_message_preview == body
   end
 
   test "a message without a sender is rejected by the database", %{room: room, u1: u1} do
-    {:ok, message} = Chat.send_message(room.id, u1, %{body: "x"})
+    {:ok, message} = Chat.send_message(room.id, u1, %Send{body: "x"})
 
     assert_raise Postgrex.Error, ~r/not_null_violation|null value/, fn ->
       Repo.update_all(
@@ -63,11 +64,11 @@ defmodule Narada.ChatTest do
   end
 
   test "send persists and a frozen room rejects", %{room: room, u1: u1} do
-    assert {:ok, msg} = Chat.send_message(room.id, u1, %{body: "hello"})
+    assert {:ok, msg} = Chat.send_message(room.id, u1, %Send{body: "hello"})
     assert msg.body == "hello"
 
     frozen = freeze_room!(room)
-    assert {:error, :room_frozen} = Chat.send_message(frozen.id, u1, %{body: "nope"})
+    assert {:error, :room_frozen} = Chat.send_message(frozen.id, u1, %Send{body: "nope"})
   end
 
   test "send is refused for a blocked member and after send_until", %{
@@ -76,16 +77,16 @@ defmodule Narada.ChatTest do
     u2: u2
   } do
     room.id |> Chat.get_member(u1) |> blocked!()
-    assert {:error, :send_blocked} = Chat.send_message(room.id, u1, %{body: "blocked"})
-    assert {:ok, _} = Chat.send_message(room.id, u2, %{body: "peer is not blocked"})
+    assert {:error, :send_blocked} = Chat.send_message(room.id, u1, %Send{body: "blocked"})
+    assert {:ok, _} = Chat.send_message(room.id, u2, %Send{body: "peer is not blocked"})
 
     past = DateTime.add(DateTime.utc_now(), -60, :second)
     room |> Ecto.Changeset.change(send_until: past) |> Repo.update!()
-    assert {:error, :send_window_closed} = Chat.send_message(room.id, u2, %{body: "too late"})
+    assert {:error, :send_window_closed} = Chat.send_message(room.id, u2, %Send{body: "too late"})
 
     future = DateTime.add(DateTime.utc_now(), 3600, :second)
     room |> Ecto.Changeset.change(send_until: future) |> Repo.update!()
-    assert {:ok, _} = Chat.send_message(room.id, u2, %{body: "still open"})
+    assert {:ok, _} = Chat.send_message(room.id, u2, %Send{body: "still open"})
   end
 
   test "edit own only; hide; react; search; silent no unread", %{u1: u1, u2: u2} do
@@ -96,12 +97,12 @@ defmodule Narada.ChatTest do
         display_name: "B"
       })
 
-    assert {:ok, msg} = Chat.send_message(room.id, u1, %{body: "findme-unique"})
-    assert {:ok, edited} = Chat.edit_message(msg.id, u1, room.id, "findme-edited")
+    assert {:ok, msg} = Chat.send_message(room.id, u1, %Send{body: "findme-unique"})
+    assert {:ok, edited} = edit_message(msg.id, u1, room.id, "findme-edited")
     assert edited.body == "findme-edited"
-    assert {:error, :forbidden} = Chat.edit_message(msg.id, u2, room.id, "hack")
+    assert {:error, :forbidden} = edit_message(msg.id, u2, room.id, "hack")
 
-    assert {:ok, dm_msg} = Chat.send_message(room.id, u1, %{body: "hide-me"})
+    assert {:ok, dm_msg} = Chat.send_message(room.id, u1, %Send{body: "hide-me"})
     assert {:ok, _} = Chat.hide_message(dm_msg.id, u2, room.id)
     assert {:ok, page} = Ledger.history(room.id, u2)
     refute Enum.any?(page.data, &(&1.id == dm_msg.id))
@@ -114,7 +115,7 @@ defmodule Narada.ChatTest do
     before = m2.unread_count
 
     assert {:ok, _, :created} =
-             Chat.send_server_message(room, Narada.Accounts.system_user_id(), %{
+             Chat.send_server_message(room, Narada.Accounts.system_user_id(), %Send{
                body: "sys",
                silent: true,
                type: "system"
@@ -204,7 +205,7 @@ defmodule Narada.ChatTest do
 
   test "public send rejects server-managed message fields", %{room: room, u1: u1} do
     assert {:error, :reserved_type} =
-             Chat.send_message(room.id, u1, %{body: "system", type: "system", silent: true})
+             Chat.send_message(room.id, u1, %Send{body: "system", type: "system", silent: true})
   end
 
   test "message_multi rolls back with its enclosing transaction", %{room: room, u1: u1} do
@@ -213,7 +214,7 @@ defmodule Narada.ChatTest do
 
     result =
       Ecto.Multi.new()
-      |> Chat.message_multi(:message, room, u1, %{body: body})
+      |> Chat.message_multi(:message, room, u1, %Send{body: body})
       |> Ecto.Multi.run(:force_rollback, fn _repo, _changes -> {:error, :forced} end)
       |> Narada.Repo.transaction()
 
@@ -231,7 +232,7 @@ defmodule Narada.ChatTest do
 
     result =
       Ecto.Multi.new()
-      |> Chat.message_multi(:message, room, u1, %{body: "stale"})
+      |> Chat.message_multi(:message, room, u1, %Send{body: "stale"})
       |> Repo.transaction()
 
     assert {:error, {:message, :ledger}, :room_frozen, _changes} = result
@@ -242,30 +243,30 @@ defmodule Narada.ChatTest do
     room: room,
     u1: u1
   } do
-    attrs = %{body: "once", client_message_id: Ecto.UUID.generate()}
+    attrs = %Send{body: "once", client_message_id: Ecto.UUID.generate()}
     assert {:ok, first} = Chat.send_message(room.id, u1, attrs)
 
     freeze_room!(room)
     assert {:ok, again} = Chat.send_message(room.id, u1, attrs)
     assert again.id == first.id
-    assert {:error, :room_frozen} = Chat.send_message(room.id, u1, %{body: "new"})
+    assert {:error, :room_frozen} = Chat.send_message(room.id, u1, %Send{body: "new"})
   end
 
   test "a member can hide a message in a frozen room", %{room: room, u1: u1, u2: u2} do
-    {:ok, msg} = Chat.send_message(room.id, u1, %{body: "to hide"})
+    {:ok, msg} = Chat.send_message(room.id, u1, %Send{body: "to hide"})
     freeze_room!(room)
     assert {:ok, _} = Chat.hide_message(msg.id, u2, room.id)
   end
 
   test "a send-blocked member can hide a message", %{room: room, u1: u1, u2: u2} do
-    {:ok, msg} = Chat.send_message(room.id, u2, %{body: "to hide"})
+    {:ok, msg} = Chat.send_message(room.id, u2, %Send{body: "to hide"})
     room.id |> Chat.get_member(u1) |> blocked!()
-    assert {:error, :send_blocked} = Chat.send_message(room.id, u1, %{body: "blocked"})
+    assert {:error, :send_blocked} = Chat.send_message(room.id, u1, %Send{body: "blocked"})
     assert {:ok, _} = Chat.hide_message(msg.id, u1, room.id)
   end
 
   test "a non-member cannot hide a message in a frozen room", %{room: room, u1: u1} do
-    {:ok, msg} = Chat.send_message(room.id, u1, %{body: "to hide"})
+    {:ok, msg} = Chat.send_message(room.id, u1, %Send{body: "to hide"})
     outsider = Ecto.UUID.generate()
     freeze_room!(room)
     assert {:error, :not_member} = Chat.hide_message(msg.id, outsider, room.id)
@@ -279,7 +280,7 @@ defmodule Narada.ChatTest do
     sender = Narada.Accounts.system_user_id()
 
     assert {:ok, message, :created} =
-             Chat.send_server_message(room, sender, %{
+             Chat.send_server_message(room, sender, %Send{
                body: "welcome",
                silent: false,
                type: "system"
@@ -306,7 +307,7 @@ defmodule Narada.ChatTest do
   end
 
   test "inbox payload identifies the latest message sender", %{room: room, u1: u1, u2: u2} do
-    assert {:ok, _message} = Chat.send_message(room.id, u2, %{body: "from the peer"})
+    assert {:ok, _message} = Chat.send_message(room.id, u2, %Send{body: "from the peer"})
 
     row = Enum.find(Chat.list_inbox(u1), &(&1.room.id == room.id))
 
@@ -320,11 +321,11 @@ defmodule Narada.ChatTest do
 
     group = group_room_fixture(u1, [u2])
 
-    {:ok, _} = Chat.send_message(group.id, u1, %{body: "before u3 joined"})
-    {:ok, hidden} = Chat.send_message(group.id, u2, %{body: "u1 hides this"})
+    {:ok, _} = Chat.send_message(group.id, u1, %Send{body: "before u3 joined"})
+    {:ok, hidden} = Chat.send_message(group.id, u2, %Send{body: "u1 hides this"})
     {:ok, _} = Chat.ensure_member(group, %{user_id: u3, role: "member"})
-    {:ok, _} = Chat.send_message(group.id, u2, %{body: "after u3 joined"})
-    {:ok, _} = Chat.send_message(direct.id, u2, %{body: "direct message"})
+    {:ok, _} = Chat.send_message(group.id, u2, %Send{body: "after u3 joined"})
+    {:ok, _} = Chat.send_message(direct.id, u2, %Send{body: "direct message"})
     {:ok, _} = Chat.hide_message(hidden.id, u1, group.id)
 
     for user <- [u1, u2, u3] do
@@ -433,7 +434,7 @@ defmodule Narada.ChatTest do
     refute Enum.any?(Chat.list_inbox(u1), &(&1.room.id == dm.id))
     assert Enum.any?(Chat.list_inbox(u2), &(&1.room.id == dm.id))
 
-    assert {:ok, _} = Chat.send_message(dm.id, u2, %{body: "hey again"})
+    assert {:ok, _} = Chat.send_message(dm.id, u2, %Send{body: "hey again"})
     assert Enum.any?(Chat.list_inbox(u1), &(&1.room.id == dm.id))
   end
 
@@ -465,7 +466,7 @@ defmodule Narada.ChatTest do
     refute Enum.any?(Chat.list_inbox(u1), &(&1.room.id == dm.id))
     assert Enum.any?(Chat.list_inbox(u1, archived: true), &(&1.room.id == dm.id))
 
-    assert {:ok, _} = Chat.send_message(dm.id, u2, %{body: "still archived"})
+    assert {:ok, _} = Chat.send_message(dm.id, u2, %Send{body: "still archived"})
     refute Enum.any?(Chat.list_inbox(u1), &(&1.room.id == dm.id))
     assert Enum.any?(Chat.list_inbox(u1, archived: true), &(&1.room.id == dm.id))
 
@@ -479,7 +480,7 @@ defmodule Narada.ChatTest do
     u1: u1,
     u2: u2
   } do
-    assert {:ok, msg} = Chat.send_message(room.id, u1, %{body: "restricted msg"})
+    assert {:ok, msg} = Chat.send_message(room.id, u1, %Send{body: "restricted msg"})
 
     put_policy_overrides(%{
       "direct" => %{
@@ -494,14 +495,14 @@ defmodule Narada.ChatTest do
     })
 
     assert {:error, :not_permitted} = Chat.set_notifications_muted(room.id, u1, true)
-    assert {:error, :not_permitted} = Chat.edit_message(msg.id, u1, room.id, "changed")
-    assert {:error, :not_permitted} = Chat.delete_message(msg.id, u1, room.id)
+    assert {:error, :not_permitted} = edit_message(msg.id, u1, room.id, "changed")
+    assert {:error, :not_permitted} = delete_message(msg.id, u1, room.id)
     assert {:error, :not_permitted} = Chat.hide_message(msg.id, u2, room.id)
     assert {:error, :not_permitted} = Chat.toggle_reaction(msg.id, u2, "👍", room.id)
 
     put_policy_overrides(%{})
     assert {:ok, _} = Chat.set_notifications_muted(room.id, u1, true)
-    assert {:ok, _} = Chat.edit_message(msg.id, u1, room.id, "changed")
+    assert {:ok, _} = edit_message(msg.id, u1, room.id, "changed")
   end
 
   test "delete_message for everyone within 1h clears body+custom; too_old after", %{
@@ -516,14 +517,14 @@ defmodule Narada.ChatTest do
       })
 
     assert {:ok, msg} =
-             Chat.send_message(room.id, u1, %{
+             Chat.send_message(room.id, u1, %Send{
                body: "with media",
                type: "image",
                custom: %{"url" => "https://example.com/a.jpg"}
              })
 
-    assert {:error, :forbidden} = Chat.delete_message(msg.id, u2, room.id)
-    assert {:ok, deleted} = Chat.delete_message(msg.id, u1, room.id)
+    assert {:error, :forbidden} = delete_message(msg.id, u2, room.id)
+    assert {:ok, deleted} = delete_message(msg.id, u1, room.id)
     assert deleted.deleted_at
     assert is_nil(deleted.body)
     assert deleted.custom == %{}
@@ -536,14 +537,14 @@ defmodule Narada.ChatTest do
       assert deleted_at
     end
 
-    assert {:ok, old} = Chat.send_message(room.id, u1, %{body: "old"})
+    assert {:ok, old} = Chat.send_message(room.id, u1, %Send{body: "old"})
 
     Narada.Repo.update_all(
       from(m in Narada.Chat.Message, where: m.id == ^old.id),
       set: [inserted_at: DateTime.add(DateTime.utc_now(), -3601, :second)]
     )
 
-    assert {:error, :delete_window_closed} = Chat.delete_message(old.id, u1, room.id)
+    assert {:error, :delete_window_closed} = delete_message(old.id, u1, room.id)
     assert {:ok, _} = Chat.hide_message(old.id, u1, room.id)
     assert {:ok, listed} = Ledger.history(room.id, u1)
     refute Enum.any?(listed.data, &(&1.id == old.id))
@@ -554,37 +555,37 @@ defmodule Narada.ChatTest do
   test "edits expire after 15 minutes", %{u1: u1, u2: u2} do
     room = direct_room_fixture(u1, u2)
 
-    {:ok, message} = Chat.send_message(room.id, u1, %{body: "original"})
+    {:ok, message} = Chat.send_message(room.id, u1, %Send{body: "original"})
 
     Repo.update_all(
       from(m in Narada.Chat.Message, where: m.id == ^message.id),
       set: [inserted_at: DateTime.add(DateTime.utc_now(), -901, :second)]
     )
 
-    assert {:error, :edit_window_closed} = Chat.edit_message(message.id, u1, room.id, "late edit")
+    assert {:error, :edit_window_closed} = edit_message(message.id, u1, room.id, "late edit")
     assert Repo.get!(Narada.Chat.Message, message.id).body == "original"
   end
 
   test "mutations require current membership and an open room", %{u1: u1, u2: u2} do
     group = group_room_fixture(u1, [u2])
 
-    {:ok, member_message} = Chat.send_message(group.id, u2, %{body: "member message"})
+    {:ok, member_message} = Chat.send_message(group.id, u2, %Send{body: "member message"})
     assert {:ok, _} = Chat.remove_member(group.id, u1, u2)
 
     assert {:error, :not_member} =
-             Chat.edit_message(member_message.id, u2, group.id, "former member")
+             edit_message(member_message.id, u2, group.id, "former member")
 
-    assert {:error, :not_member} = Chat.delete_message(member_message.id, u2, group.id)
+    assert {:error, :not_member} = delete_message(member_message.id, u2, group.id)
     assert {:error, :not_member} = Chat.hide_message(member_message.id, u2, group.id)
     assert {:error, :not_member} = Chat.toggle_reaction(member_message.id, u2, "👍", group.id)
 
     dm = direct_room_fixture(u1, u2)
 
-    {:ok, frozen_message} = Chat.send_message(dm.id, u1, %{body: "before freeze"})
+    {:ok, frozen_message} = Chat.send_message(dm.id, u1, %Send{body: "before freeze"})
     freeze_room!(dm)
 
-    assert {:error, :room_frozen} = Chat.edit_message(frozen_message.id, u1, dm.id, "blocked")
-    assert {:error, :room_frozen} = Chat.delete_message(frozen_message.id, u1, dm.id)
+    assert {:error, :room_frozen} = edit_message(frozen_message.id, u1, dm.id, "blocked")
+    assert {:error, :room_frozen} = delete_message(frozen_message.id, u1, dm.id)
     assert {:ok, _} = Chat.hide_message(frozen_message.id, u1, dm.id)
     assert {:error, :room_frozen} = Chat.toggle_reaction(frozen_message.id, u1, "👍", dm.id)
   end
@@ -592,13 +593,13 @@ defmodule Narada.ChatTest do
   test "deleted messages reject further mutation and remain tombstones", %{u1: u1, u2: u2} do
     room = direct_room_fixture(u1, u2)
 
-    {:ok, message} = Chat.send_message(room.id, u1, %{body: "remove me"})
-    assert {:ok, tombstone} = Chat.delete_message(message.id, u1, room.id)
+    {:ok, message} = Chat.send_message(room.id, u1, %Send{body: "remove me"})
+    assert {:ok, tombstone} = delete_message(message.id, u1, room.id)
     assert tombstone.deleted_at
     assert is_nil(tombstone.body)
 
-    assert {:error, :message_deleted} = Chat.edit_message(message.id, u1, room.id, "restore")
-    assert {:error, :message_deleted} = Chat.delete_message(message.id, u1, room.id)
+    assert {:error, :message_deleted} = edit_message(message.id, u1, room.id, "restore")
+    assert {:error, :message_deleted} = delete_message(message.id, u1, room.id)
     assert {:error, :message_deleted} = Chat.hide_message(message.id, u2, room.id)
     assert {:error, :message_deleted} = Chat.toggle_reaction(message.id, u2, "👍", room.id)
     assert Repo.get!(Narada.Chat.Message, message.id)
@@ -609,10 +610,13 @@ defmodule Narada.ChatTest do
 
     second_room = direct_room_fixture(u1, u2)
 
-    {:ok, foreign} = Chat.send_message(second_room.id, u2, %{body: "foreign"})
+    {:ok, foreign} = Chat.send_message(second_room.id, u2, %Send{body: "foreign"})
 
     assert {:error, :invalid_reply} =
-             Chat.send_message(first_room.id, u1, %{body: "bad reply", reply_to_id: foreign.id})
+             Chat.send_message(first_room.id, u1, %Send{
+               body: "bad reply",
+               reply_to_id: foreign.id
+             })
 
     invalid =
       Narada.Chat.Message.changeset(%Narada.Chat.Message{}, %{
@@ -625,10 +629,10 @@ defmodule Narada.ChatTest do
     assert {:error, changeset} = Repo.insert(invalid)
     assert "does not exist" in errors_on(changeset).reply_to_id
 
-    assert {:ok, _} = Chat.delete_message(foreign.id, u2, second_room.id)
+    assert {:ok, _} = delete_message(foreign.id, u2, second_room.id)
 
     assert {:error, :invalid_reply} =
-             Chat.send_message(second_room.id, u1, %{
+             Chat.send_message(second_room.id, u1, %Send{
                body: "deleted reply",
                reply_to_id: foreign.id
              })
@@ -637,12 +641,12 @@ defmodule Narada.ChatTest do
   test "search shares history visibility for hides and deletes", %{u1: u1, u2: u2} do
     room = direct_room_fixture(u1, u2)
 
-    {:ok, hidden} = Chat.send_message(room.id, u1, %{body: "needle hidden"})
-    {:ok, deleted} = Chat.send_message(room.id, u1, %{body: "needle deleted"})
+    {:ok, hidden} = Chat.send_message(room.id, u1, %Send{body: "needle hidden"})
+    {:ok, deleted} = Chat.send_message(room.id, u1, %Send{body: "needle deleted"})
     assert {:ok, _} = Chat.hide_message(hidden.id, u2, room.id)
-    assert {:ok, _} = Chat.delete_message(deleted.id, u1, room.id)
+    assert {:ok, _} = delete_message(deleted.id, u1, room.id)
 
-    {:ok, visible} = Chat.send_message(room.id, u1, %{body: "needle visible 100%_safe"})
+    {:ok, visible} = Chat.send_message(room.id, u1, %Send{body: "needle visible 100%_safe"})
 
     assert {:ok, %{data: hits}} = Chat.search_messages_v1(room.id, u2, query: "needle")
     assert Enum.map(hits, & &1.id) == [visible.id]
@@ -664,7 +668,7 @@ defmodule Narada.ChatTest do
     client_message_id = Ecto.UUID.generate()
 
     assert {:ok, first} =
-             Chat.send_message(room.id, u1, %{
+             Chat.send_message(room.id, u1, %Send{
                body: "retry-safe",
                client_message_id: client_message_id
              })
@@ -672,7 +676,7 @@ defmodule Narada.ChatTest do
     unread = Chat.get_member(room.id, u2).unread_count
 
     assert {:ok, duplicate} =
-             Chat.send_message(room.id, u1, %{
+             Chat.send_message(room.id, u1, %Send{
                body: "retry-safe",
                client_message_id: client_message_id
              })
@@ -682,7 +686,7 @@ defmodule Narada.ChatTest do
     assert Chat.get_member(room.id, u2).unread_count == unread
 
     assert {:ok, peer_message} =
-             Chat.send_message(room.id, u2, %{
+             Chat.send_message(room.id, u2, %Send{
                body: "same client id, different sender",
                client_message_id: client_message_id
              })
@@ -692,7 +696,7 @@ defmodule Narada.ChatTest do
   end
 
   test "repeated delivered and read keep the first timestamps", %{room: room, u1: u1, u2: u2} do
-    {:ok, message} = Chat.send_message(room.id, u1, %{"body" => "hi"})
+    {:ok, message} = Chat.send_message(room.id, u1, %Send{body: "hi"})
 
     {:ok, delivered1} = Chat.mark_delivered(message.id, u2)
     {:ok, read1} = Chat.mark_read(message.id, u2)

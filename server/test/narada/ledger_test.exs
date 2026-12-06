@@ -1,5 +1,7 @@
 defmodule Narada.LedgerTest do
   use Narada.DataCase, async: false
+  alias Narada.Chat.MessageParams
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.Chat
   alias Narada.Chat.{ClientOperation, Message, Reaction, Room, RoomEvent, RoomMember}
@@ -20,7 +22,7 @@ defmodule Narada.LedgerTest do
 
       messages =
         Enum.map(1..4, fn index ->
-          {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "message #{index}"})
+          {:ok, message} = Chat.send_message(room.id, sender_id, %Send{body: "message #{index}"})
           message
         end)
 
@@ -40,7 +42,7 @@ defmodule Narada.LedgerTest do
 
       result =
         Ecto.Multi.new()
-        |> Chat.message_multi(:message, room, sender_id, %{body: "must roll back"})
+        |> Chat.message_multi(:message, room, sender_id, %Send{body: "must roll back"})
         |> Ecto.Multi.run(:forced, fn _repo, _changes -> {:error, :forced} end)
         |> Repo.transaction()
 
@@ -54,7 +56,7 @@ defmodule Narada.LedgerTest do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
       operation_id = Ecto.UUID.generate()
 
-      attrs = %{body: "retry-safe", client_message_id: operation_id}
+      attrs = %Send{body: "retry-safe", client_message_id: operation_id}
       assert {:ok, first} = Chat.send_message(room.id, sender_id, attrs)
       unread = Chat.get_member(room.id, recipient_id).unread_count
 
@@ -65,7 +67,7 @@ defmodule Narada.LedgerTest do
       assert Repo.aggregate(ClientOperation, :count) == 1
 
       assert {:error, :operation_conflict} =
-               Chat.send_message(room.id, sender_id, %{
+               Chat.send_message(room.id, sender_id, %Send{
                  body: "changed retry",
                  client_message_id: operation_id
                })
@@ -75,51 +77,33 @@ defmodule Narada.LedgerTest do
   describe "versioned mutations" do
     test "enforces revisions and keeps deletion terminal and redacted", context do
       %{room: room, sender_id: sender_id} = context
-      {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "original"})
+      {:ok, message} = Chat.send_message(room.id, sender_id, %Send{body: "original"})
       edit_operation = Ecto.UUID.generate()
 
       assert {:ok, edited} =
-               Chat.edit_message(
-                 message.id,
-                 sender_id,
-                 room.id,
-                 "edited",
-                 1,
-                 edit_operation
+               edit_message(message.id, sender_id, room.id, "edited",
+                 revision: 1,
+                 operation_id: edit_operation
                )
 
       assert %{body: "edited", revision: 2, last_event_sequence: 2} = edited
 
       assert {:ok, replay} =
-               Chat.edit_message(
-                 message.id,
-                 sender_id,
-                 room.id,
-                 "edited",
-                 1,
-                 edit_operation
+               edit_message(message.id, sender_id, room.id, "edited",
+                 revision: 1,
+                 operation_id: edit_operation
                )
 
       assert replay.id == edited.id
 
       assert {:error, {:stale_revision, 2}} =
-               Chat.edit_message(
-                 message.id,
-                 sender_id,
-                 room.id,
-                 "stale",
-                 1,
-                 Ecto.UUID.generate()
+               edit_message(message.id, sender_id, room.id, "stale",
+                 revision: 1,
+                 operation_id: Ecto.UUID.generate()
                )
 
       assert {:ok, tombstone} =
-               Chat.delete_message(
-                 message.id,
-                 sender_id,
-                 room.id,
-                 2,
-                 Ecto.UUID.generate()
-               )
+               delete_message(message.id, sender_id, room.id, revision: 2)
 
       assert tombstone.revision == 3
       assert tombstone.last_event_sequence == 3
@@ -128,42 +112,51 @@ defmodule Narada.LedgerTest do
       assert tombstone.deleted_at
 
       assert {:error, :message_deleted} =
-               Chat.edit_message(
-                 message.id,
-                 sender_id,
-                 room.id,
-                 "restore",
-                 3,
-                 Ecto.UUID.generate()
+               edit_message(message.id, sender_id, room.id, "restore",
+                 revision: 3,
+                 operation_id: Ecto.UUID.generate()
                )
     end
 
     test "explicit reaction add and remove are replay-safe desired-state operations", context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
-      {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "react"})
+      {:ok, message} = Chat.send_message(room.id, sender_id, %Send{body: "react"})
       add_operation = Ecto.UUID.generate()
 
       assert {:ok, :added} =
-               Chat.set_reaction(message.id, recipient_id, "👍", true, room.id, add_operation)
+               Chat.set_reaction(recipient_id, room.id, %MessageParams.Reaction{
+                 operation_id: add_operation,
+                 message_id: message.id,
+                 emoji: "👍",
+                 present: true
+               })
 
       assert {:ok, :added} =
-               Chat.set_reaction(message.id, recipient_id, "👍", true, room.id, add_operation)
+               Chat.set_reaction(recipient_id, room.id, %MessageParams.Reaction{
+                 operation_id: add_operation,
+                 message_id: message.id,
+                 emoji: "👍",
+                 present: true
+               })
 
       assert Repo.aggregate(Reaction, :count) == 1
       assert Repo.get!(Room, room.id).high_water_sequence == 2
 
       assert {:error, :operation_conflict} =
-               Chat.set_reaction(message.id, recipient_id, "👍", false, room.id, add_operation)
+               Chat.set_reaction(recipient_id, room.id, %MessageParams.Reaction{
+                 operation_id: add_operation,
+                 message_id: message.id,
+                 emoji: "👍",
+                 present: false
+               })
 
       assert {:ok, :removed} =
-               Chat.set_reaction(
-                 message.id,
-                 recipient_id,
-                 "👍",
-                 false,
-                 room.id,
-                 Ecto.UUID.generate()
-               )
+               Chat.set_reaction(recipient_id, room.id, %MessageParams.Reaction{
+                 operation_id: Ecto.UUID.generate(),
+                 message_id: message.id,
+                 emoji: "👍",
+                 present: false
+               })
 
       refute Repo.get_by(Reaction,
                message_id: message.id,
@@ -178,9 +171,9 @@ defmodule Narada.LedgerTest do
   describe "read cursors and replay" do
     test "keeps the read cursor monotonic while a newer message commits", context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
-      {:ok, first} = Chat.send_message(room.id, sender_id, %{body: "first"})
+      {:ok, first} = Chat.send_message(room.id, sender_id, %Send{body: "first"})
 
-      assert {:ok, newer} = Chat.send_message(room.id, sender_id, %{body: "newer"})
+      assert {:ok, newer} = Chat.send_message(room.id, sender_id, %Send{body: "newer"})
       assert {:ok, _receipt} = Chat.mark_read(first.id, recipient_id, room.id)
 
       member = Chat.get_member(room.id, recipient_id)
@@ -197,7 +190,7 @@ defmodule Narada.LedgerTest do
     test "paginates history and replay and reports floor and cursor errors", context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
 
-      for body <- ~w(one two three), do: Chat.send_message(room.id, sender_id, %{body: body})
+      for body <- ~w(one two three), do: Chat.send_message(room.id, sender_id, %Send{body: body})
 
       assert {:ok, first_page} = Ledger.history(room.id, recipient_id, after: 0, limit: 2)
       assert Enum.map(first_page.data, & &1.sequence) == [1, 2]
@@ -236,9 +229,9 @@ defmodule Narada.LedgerTest do
     test "replay whose newest events are hidden reaches high water with has_more false",
          context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
-      {:ok, _keep} = Chat.send_message(room.id, sender_id, %{body: "keep"})
-      {:ok, hidden_one} = Chat.send_message(room.id, sender_id, %{body: "hidden one"})
-      {:ok, hidden_two} = Chat.send_message(room.id, sender_id, %{body: "hidden two"})
+      {:ok, _keep} = Chat.send_message(room.id, sender_id, %Send{body: "keep"})
+      {:ok, hidden_one} = Chat.send_message(room.id, sender_id, %Send{body: "hidden one"})
+      {:ok, hidden_two} = Chat.send_message(room.id, sender_id, %Send{body: "hidden two"})
 
       for message <- [hidden_one, hidden_two],
           do: Chat.hide_message(message.id, recipient_id, room.id)
@@ -256,7 +249,7 @@ defmodule Narada.LedgerTest do
 
     test "replay with more pages keeps the last returned sequence", context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
-      for body <- ~w(one two three), do: Chat.send_message(room.id, sender_id, %{body: body})
+      for body <- ~w(one two three), do: Chat.send_message(room.id, sender_id, %Send{body: body})
 
       assert {:ok, first} = Ledger.replay(room.id, recipient_id, 0, limit: 1)
       assert first.has_more
@@ -272,8 +265,8 @@ defmodule Narada.LedgerTest do
     test "a history after-page whose remaining messages are hidden reaches high water",
          context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
-      {:ok, _keep} = Chat.send_message(room.id, sender_id, %{body: "keep"})
-      {:ok, hidden} = Chat.send_message(room.id, sender_id, %{body: "hidden"})
+      {:ok, _keep} = Chat.send_message(room.id, sender_id, %Send{body: "keep"})
+      {:ok, hidden} = Chat.send_message(room.id, sender_id, %Send{body: "hidden"})
       {:ok, _} = Chat.hide_message(hidden.id, recipient_id, room.id)
 
       assert {:ok, page} = Ledger.history(room.id, recipient_id, after: 1, limit: 5)
@@ -285,7 +278,9 @@ defmodule Narada.LedgerTest do
 
     test "history sets only the cursor of its direction", context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
-      for body <- ~w(one two three four), do: Chat.send_message(room.id, sender_id, %{body: body})
+
+      for body <- ~w(one two three four),
+          do: Chat.send_message(room.id, sender_id, %Send{body: body})
 
       assert {:ok, before_page} = Ledger.history(room.id, recipient_id, limit: 2)
       assert Enum.map(before_page.data, & &1.sequence) == [3, 4]
@@ -319,9 +314,9 @@ defmodule Narada.LedgerTest do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
 
       {:ok, message} =
-        Chat.send_message(room.id, sender_id, %{body: "original", custom: %{"k" => "secret"}})
+        Chat.send_message(room.id, sender_id, %Send{body: "original", custom: %{"k" => "secret"}})
 
-      {:ok, edited} = Chat.edit_message(message.id, sender_id, room.id, "second")
+      {:ok, edited} = edit_message(message.id, sender_id, room.id, "second")
 
       {:ok, %{data: events}} = Ledger.replay(room.id, recipient_id, 0)
       [created, edit_event] = events
@@ -329,7 +324,7 @@ defmodule Narada.LedgerTest do
       assert created.payload["custom"] == %{}
       assert edit_event.payload["body"] == "second"
 
-      {:ok, _} = Chat.delete_message(message.id, sender_id, room.id, edited.revision, nil)
+      {:ok, _} = delete_message(message.id, sender_id, room.id, revision: edited.revision)
 
       {:ok, %{data: events}} = Ledger.replay(room.id, recipient_id, 0)
       assert length(events) == 3
@@ -341,8 +336,8 @@ defmodule Narada.LedgerTest do
 
     test "a hidden message is not replayed to the hider but is to others", context do
       %{room: room, sender_id: sender_id, recipient_id: recipient_id} = context
-      {:ok, keep} = Chat.send_message(room.id, sender_id, %{body: "keep"})
-      {:ok, hidden} = Chat.send_message(room.id, sender_id, %{body: "hidden"})
+      {:ok, keep} = Chat.send_message(room.id, sender_id, %Send{body: "keep"})
+      {:ok, hidden} = Chat.send_message(room.id, sender_id, %Send{body: "hidden"})
 
       assert {:ok, _} = Chat.hide_message(hidden.id, recipient_id, room.id)
 
@@ -359,7 +354,7 @@ defmodule Narada.LedgerTest do
       %{room: room, sender_id: sender_id} = context
       :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(room.id))
 
-      assert {:ok, message} = Chat.send_message(room.id, sender_id, %{body: "publish"})
+      assert {:ok, message} = Chat.send_message(room.id, sender_id, %Send{body: "publish"})
 
       assert_receive {"room.event",
                       %{sequence: 1, type: "message.created", message_id: message_id}}
@@ -384,7 +379,7 @@ defmodule Narada.LedgerTest do
     test "verification reports no violations after a send", context do
       %{room: room, sender_id: sender_id} = context
 
-      {:ok, _message} = Chat.send_message(room.id, sender_id, %{body: "verified"})
+      {:ok, _message} = Chat.send_message(room.id, sender_id, %Send{body: "verified"})
 
       assert :ok = Ledger.Verify.verify()
     end

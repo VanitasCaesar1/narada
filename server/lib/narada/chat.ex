@@ -13,6 +13,7 @@ defmodule Narada.Chat do
   alias Narada.Chat.{
     Message,
     MessageHide,
+    MessageParams,
     Reaction,
     Receipt,
     Room,
@@ -1214,14 +1215,21 @@ defmodule Narada.Chat do
 
   ## Messages
 
-  def send_message(room_id, sender_id, attrs) do
+  @doc """
+  Sends a message as a member. `reserved_type` for `type: "system"` and `:invalid_reply` for a
+  missing or deleted reply target are the database checks; the JSON types were checked by
+  `NaradaWeb.MessageParams`. A `silent` message is accepted: it adds no unread, no push and no
+  un-hide.
+  """
+  @spec send_message(String.t(), String.t(), MessageParams.Send.t()) ::
+          {:ok, %Message{}} | {:error, term()}
+  def send_message(room_id, sender_id, %MessageParams.Send{} = params) do
     with %Room{} = room <- get_room(room_id) || {:error, :room_not_found},
          %RoomMember{} <- get_member(room.id, sender_id) || {:error, :not_member},
-         :ok <- check_public_message_attrs(attrs),
-         :ok <- validate_reply(room.id, attrs) do
-      with {:ok, message, _status} <-
-             do_send(room, sender_id, attrs, notify: true),
-           do: {:ok, message}
+         :ok <- check_public_message_attrs(params),
+         :ok <- validate_reply(room.id, params),
+         {:ok, message, _status} <- do_send(room, sender_id, params, notify: true) do
+      {:ok, message}
     end
   end
 
@@ -1233,16 +1241,13 @@ defmodule Narada.Chat do
   `sender_id`, who must be an active, unsuspended member of the room. Returns
   `{:ok, message, :created | :replayed}`.
   """
-  def send_server_message(%Room{} = room, sender_id, attrs) do
-    type = attrs[:type] || attrs["type"] || "system"
+  @spec send_server_message(%Room{}, String.t(), MessageParams.Send.t()) ::
+          {:ok, %Message{}, :created | :replayed} | {:error, term()}
+  def send_server_message(%Room{} = room, sender_id, %MessageParams.Send{} = params) do
+    sender_id = if params.type == "system", do: Accounts.system_user_id(), else: sender_id
 
-    sender_id = if type == "system", do: Accounts.system_user_id(), else: sender_id
-
-    with :ok <- check_server_sender(room, type, sender_id) do
-      do_send(room, sender_id, attrs,
-        authorize: false,
-        notify: (attrs[:silent] || attrs["silent"]) != true
-      )
+    with :ok <- check_server_sender(room, params.type, sender_id) do
+      do_send(room, sender_id, params, authorize: false, notify: not params.silent)
     end
   end
 
@@ -1294,108 +1299,76 @@ defmodule Narada.Chat do
   @doc "Apply the `send` permission to another room-scoped event (an upload, an attach)."
   def authorize_send(%Room{} = room, sender_id), do: authorize_action(room, sender_id, :send)
 
-  @doc "Apply the `delete_own` permission and window, then the ownership and managed-message rules."
+  @doc """
+  The delete rules for a message, in the order of `edit_message/3`: a system message,
+  ownership, an already deleted message, then `Policy` (`delete_own` and its window).
+  """
+  @spec authorize_message_deletion(%Message{}, %Room{}, String.t()) :: :ok | {:error, atom()}
   def authorize_message_deletion(%Message{} = message, %Room{} = room, user_id) do
-    with :ok <-
+    with :ok <- message_rules(message, user_id),
+         do:
            authorize_action(room, user_id, :delete_own, %{
              age_seconds: message_age_seconds(message)
-           }),
-         do: deletable?(message, user_id)
+           })
   end
 
-  defp check_public_message_attrs(attrs) when is_map(attrs) do
-    type = attrs[:type] || attrs["type"] || "text"
-    custom = attrs[:custom] || attrs["custom"] || %{}
-    silent = attrs[:silent] || attrs["silent"] || false
+  @doc "True for a message written by the system; it can be neither edited nor deleted."
+  @spec system_message?(%Message{}) :: boolean()
+  def system_message?(%Message{type: type}), do: type == "system"
 
-    if is_map(custom) do
-      if type == "system" or silent == true do
-        {:error, :reserved_type}
-      else
-        :ok
-      end
-    else
-      {:error, :invalid_payload}
+  defp check_public_message_attrs(%MessageParams.Send{type: "system"}),
+    do: {:error, :reserved_type}
+
+  defp check_public_message_attrs(%MessageParams.Send{}), do: :ok
+
+  defp validate_reply(_room_id, %MessageParams.Send{reply_to_id: nil}), do: :ok
+
+  defp validate_reply(room_id, %MessageParams.Send{reply_to_id: reply_to_id}) do
+    case Repo.get_by(Message, id: reply_to_id, room_id: room_id) do
+      %Message{deleted_at: nil} -> :ok
+      _ -> {:error, :invalid_reply}
     end
   end
 
-  defp check_public_message_attrs(_attrs), do: {:error, :invalid_payload}
+  @doc """
+  Edits the body of the caller's own message. The checks run in this order: the room and the
+  caller's membership, the message in that room, a replay of the same operation (which skips
+  every later check), a system message, ownership, an already deleted message, `Policy`, and
+  last the revision.
+  """
+  @spec edit_message(String.t(), String.t(), MessageParams.Edit.t()) ::
+          {:ok, %Message{}} | {:error, term()}
+  def edit_message(user_id, expected_room_id, %MessageParams.Edit{} = params) do
+    request = MessageParams.Edit.fingerprint_input(params)
 
-  defp validate_reply(room_id, attrs) do
-    case attrs[:reply_to_id] || attrs["reply_to_id"] do
-      nil ->
-        :ok
+    with {:ok, message, room} <- mutation_context(params.message_id, user_id, expected_room_id) do
+      Repo.transact(fn ->
+        with {:ok, ledger} <-
+               Ledger.prepare(
+                 Repo,
+                 room.id,
+                 user_id,
+                 params.operation_id,
+                 "message.edit",
+                 request
+               ) do
+          if ledger.replay do
+            {:ok, {replay_message!(ledger.replay), true}}
+          else
+            current =
+              Repo.one!(from item in Message, where: item.id == ^message.id, lock: "FOR UPDATE")
 
-      reply_to_id when is_binary(reply_to_id) ->
-        with {:ok, id} <- Ecto.UUID.cast(reply_to_id),
-             %Message{deleted_at: nil} <- Repo.get_by(Message, id: id, room_id: room_id) do
-          :ok
-        else
-          _ -> {:error, :invalid_reply}
-        end
-
-      _ ->
-        {:error, :invalid_reply}
-    end
-  end
-
-  def edit_message(message_id, user_id, expected_room_id, body) do
-    with {:ok, message, _room} <- mutation_context(message_id, user_id, expected_room_id) do
-      edit_message(message_id, user_id, expected_room_id, body, message.revision, nil)
-    end
-  end
-
-  def edit_message(
-        message_id,
-        user_id,
-        expected_room_id,
-        body,
-        expected_revision,
-        operation_id
-      ) do
-    request = %{
-      message_id: message_id,
-      body: body,
-      expected_revision: expected_revision
-    }
-
-    with {:ok, message, room} <- mutation_context(message_id, user_id, expected_room_id) do
-      result =
-        Repo.transaction(fn ->
-          with {:ok, ledger} <-
-                 Ledger.prepare(
-                   Repo,
-                   room.id,
-                   user_id,
-                   operation_id,
-                   "message.edit",
-                   request
-                 ) do
-            if ledger.replay do
-              {replay_message!(ledger.replay), true}
-            else
-              current =
-                Repo.one!(from item in Message, where: item.id == ^message.id, lock: "FOR UPDATE")
-
-              case editable?(current, ledger.room, user_id) do
-                :ok -> :ok
-                {:error, reason} -> Repo.rollback(reason)
-              end
-
-              if current.revision != expected_revision do
-                Repo.rollback({:stale_revision, current.revision})
-              end
-
-              updated =
-                current
-                |> Message.changeset(%{
-                  body: body,
-                  edited_at: DateTime.utc_now(),
-                  revision: current.revision + 1,
-                  last_event_sequence: ledger.sequence
-                })
-                |> Repo.update!()
-
+            with :ok <- editable?(current, ledger.room, user_id),
+                 :ok <- check_revision(current, params.expected_revision),
+                 {:ok, updated} <-
+                   current
+                   |> Message.changeset(%{
+                     body: params.body,
+                     edited_at: DateTime.utc_now(),
+                     revision: current.revision + 1,
+                     last_event_sequence: ledger.sequence
+                   })
+                   |> Repo.update() do
               event =
                 insert_event!(
                   ledger,
@@ -1407,68 +1380,64 @@ defmodule Narada.Chat do
 
               redact_earlier_events!(updated, ledger.sequence)
               append_room_sync!(room.id, "room.head")
-              record_operation!(operation_id, "message.edit", user_id, updated, ledger, event)
+
+              record_operation!(
+                params.operation_id,
+                "message.edit",
+                user_id,
+                updated,
+                ledger,
+                event
+              )
+
               enqueue_dispatch!(room.id)
-              {updated, false}
+              {:ok, {updated, false}}
             end
-          else
-            {:error, reason} -> Repo.rollback(reason)
           end
-        end)
-
-      finish_message_mutation(result, room.id, "message.updated")
+        end
+      end)
+      |> finish_message_mutation(room.id, "message.updated")
     end
   end
 
-  def delete_message(message_id, user_id, expected_room_id) do
-    with {:ok, message, _room} <- mutation_context(message_id, user_id, expected_room_id) do
-      delete_message(message_id, user_id, expected_room_id, message.revision, nil)
-    end
-  end
+  @doc """
+  Deletes the caller's own message for everyone, clearing `body` and `custom`. The checks run
+  in the order of `edit_message/3`.
+  """
+  @spec delete_message(String.t(), String.t(), MessageParams.Delete.t()) ::
+          {:ok, %Message{}} | {:error, term()}
+  def delete_message(user_id, expected_room_id, %MessageParams.Delete{} = params) do
+    request = MessageParams.Delete.fingerprint_input(params)
 
-  def delete_message(message_id, user_id, expected_room_id, expected_revision, operation_id) do
-    request = %{message_id: message_id, expected_revision: expected_revision}
+    with {:ok, message, room} <- mutation_context(params.message_id, user_id, expected_room_id) do
+      Repo.transact(fn ->
+        with {:ok, ledger} <-
+               Ledger.prepare(
+                 Repo,
+                 room.id,
+                 user_id,
+                 params.operation_id,
+                 "message.delete",
+                 request
+               ) do
+          if ledger.replay do
+            {:ok, {replay_message!(ledger.replay), true}}
+          else
+            current =
+              Repo.one!(from item in Message, where: item.id == ^message.id, lock: "FOR UPDATE")
 
-    with {:ok, message, room} <- mutation_context(message_id, user_id, expected_room_id) do
-      result =
-        Repo.transaction(fn ->
-          with {:ok, ledger} <-
-                 Ledger.prepare(
-                   Repo,
-                   room.id,
-                   user_id,
-                   operation_id,
-                   "message.delete",
-                   request
-                 ) do
-            if ledger.replay do
-              {replay_message!(ledger.replay), true}
-            else
-              current =
-                Repo.one!(from item in Message, where: item.id == ^message.id, lock: "FOR UPDATE")
-
-              case authorize_message_deletion(current, ledger.room, user_id) do
-                :ok -> :ok
-                {:error, reason} -> Repo.rollback(reason)
-              end
-
-              if current.revision != expected_revision do
-                Repo.rollback({:stale_revision, current.revision})
-              end
-
-              now = DateTime.utc_now()
-
-              updated =
-                current
-                |> Message.changeset(%{
-                  deleted_at: now,
-                  body: nil,
-                  custom: %{},
-                  revision: current.revision + 1,
-                  last_event_sequence: ledger.sequence
-                })
-                |> Repo.update!()
-
+            with :ok <- authorize_message_deletion(current, ledger.room, user_id),
+                 :ok <- check_revision(current, params.expected_revision),
+                 {:ok, updated} <-
+                   current
+                   |> Message.changeset(%{
+                     deleted_at: DateTime.utc_now(),
+                     body: nil,
+                     custom: %{},
+                     revision: current.revision + 1,
+                     last_event_sequence: ledger.sequence
+                   })
+                   |> Repo.update() do
               from(reaction in Reaction, where: reaction.message_id == ^updated.id)
               |> Repo.delete_all()
 
@@ -1485,16 +1454,23 @@ defmodule Narada.Chat do
               redact_earlier_events!(updated, ledger.sequence)
               refresh_unread_counts!(room.id)
               append_room_sync!(room.id, "room.head")
-              record_operation!(operation_id, "message.delete", user_id, updated, ledger, event)
-              enqueue_dispatch!(room.id)
-              {updated, false}
-            end
-          else
-            {:error, reason} -> Repo.rollback(reason)
-          end
-        end)
 
-      finish_message_mutation(result, room.id, "message.deleted")
+              record_operation!(
+                params.operation_id,
+                "message.delete",
+                user_id,
+                updated,
+                ledger,
+                event
+              )
+
+              enqueue_dispatch!(room.id)
+              {:ok, {updated, false}}
+            end
+          end
+        end
+      end)
+      |> finish_message_mutation(room.id, "message.deleted")
     end
   end
 
@@ -1673,14 +1649,21 @@ defmodule Narada.Chat do
 
   defp decode_search_cursor(_cursor, _room_id, _user_id), do: {:error, :invalid_cursor}
 
-  def set_reaction(message_id, user_id, emoji, present, expected_room_id, operation_id)
-      when is_boolean(present) do
+  @doc """
+  Sets or clears the caller's reaction. Returns `{:ok, :added | :removed | :unchanged}`;
+  `:unchanged` is a replay of an operation whose result predates the state.
+  """
+  @spec set_reaction(String.t(), String.t(), MessageParams.Reaction.t()) ::
+          {:ok, :added | :removed | :unchanged} | {:error, term()}
+  def set_reaction(user_id, expected_room_id, %MessageParams.Reaction{} = params) do
+    %{message_id: message_id, emoji: emoji, operation_id: operation_id} = params
+
     with :ok <- Narada.Chat.ReactionPolicy.validate(emoji),
          {:ok, _message, room} <- mutation_context(message_id, user_id, expected_room_id) do
-      request = %{message_id: message_id, emoji: emoji, present: present}
+      request = MessageParams.Reaction.fingerprint_input(params)
 
       result =
-        Repo.transaction(fn ->
+        Repo.transact(fn ->
           with {:ok, state} <-
                  Ledger.inspect_operation(
                    Repo,
@@ -1690,75 +1673,11 @@ defmodule Narada.Chat do
                    "reaction.set",
                    request
                  ) do
-            cond do
-              state.replay ->
-                {reaction_result(state.replay.result), true}
-
-              true ->
-                case authorize_action(state.room, user_id, :react) do
-                  :ok -> :ok
-                  {:error, reason} -> Repo.rollback(reason)
-                end
-
-                message =
-                  Repo.one!(
-                    from item in Message, where: item.id == ^message_id, lock: "FOR UPDATE"
-                  )
-
-                case mutable_state?(message) do
-                  :ok -> :ok
-                  {:error, reason} -> Repo.rollback(reason)
-                end
-
-                {:ok, ledger} = Ledger.allocate(Repo, state.room, state.fingerprint)
-
-                if reaction_present?(message_id, user_id, emoji) != present do
-                  apply_reaction_state!(message_id, user_id, emoji, present)
-                end
-
-                updated =
-                  message
-                  |> Message.changeset(%{last_event_sequence: ledger.sequence})
-                  |> Repo.update!()
-
-                payload = %{
-                  message_id: message_id,
-                  user_id: user_id,
-                  emoji: emoji,
-                  op: if(present, do: "add", else: "remove"),
-                  last_event_sequence: ledger.sequence
-                }
-
-                type = if(present, do: "reaction.added", else: "reaction.removed")
-
-                {:ok, event} =
-                  Ledger.insert_event(Repo, %{
-                    room_id: room.id,
-                    sequence: ledger.sequence,
-                    type: type,
-                    actor_id: user_id,
-                    message_id: updated.id,
-                    payload: payload
-                  })
-
-                record_operation!(
-                  operation_id,
-                  "reaction.set",
-                  user_id,
-                  updated,
-                  ledger,
-                  event,
-                  %{
-                    "present" => present
-                  }
-                )
-
-                append_room_sync!(room.id, "room.head")
-                enqueue_dispatch!(room.id)
-                {if(present, do: :added, else: :removed), false}
+            if state.replay do
+              {:ok, {reaction_result(state.replay.result), true}}
+            else
+              apply_reaction(state, user_id, params, room)
             end
-          else
-            {:error, reason} -> Repo.rollback(reason)
           end
         end)
 
@@ -1770,12 +1689,52 @@ defmodule Narada.Chat do
     end
   end
 
-  def set_reaction(_message_id, _user_id, _emoji, _present, _expected_room_id, _operation_id),
-    do: {:error, :invalid_payload}
+  defp apply_reaction(state, user_id, params, room) do
+    %{message_id: message_id, emoji: emoji, present: present, operation_id: operation_id} =
+      params
+
+    message =
+      Repo.one!(from item in Message, where: item.id == ^message_id, lock: "FOR UPDATE")
+
+    with :ok <- authorize_action(state.room, user_id, :react),
+         :ok <- mutable_state?(message),
+         {:ok, ledger} <- Ledger.allocate(Repo, state.room, state.fingerprint) do
+      if reaction_present?(message_id, user_id, emoji) != present do
+        apply_reaction_state!(message_id, user_id, emoji, present)
+      end
+
+      updated =
+        message
+        |> Message.changeset(%{last_event_sequence: ledger.sequence})
+        |> Repo.update!()
+
+      payload = %{
+        message_id: message_id,
+        user_id: user_id,
+        emoji: emoji,
+        op: if(present, do: "add", else: "remove"),
+        last_event_sequence: ledger.sequence
+      }
+
+      type = if(present, do: "reaction.added", else: "reaction.removed")
+      event = insert_event!(ledger, type, user_id, updated, payload)
+
+      record_operation!(operation_id, "reaction.set", user_id, updated, ledger, event, %{
+        "present" => present
+      })
+
+      append_room_sync!(room.id, "room.head")
+      enqueue_dispatch!(room.id)
+      {:ok, {if(present, do: :added, else: :removed), false}}
+    end
+  end
 
   def toggle_reaction(message_id, user_id, emoji, expected_room_id) do
-    present = reaction_present?(message_id, user_id, emoji)
-    set_reaction(message_id, user_id, emoji, not present, expected_room_id, nil)
+    set_reaction(user_id, expected_room_id, %MessageParams.Reaction{
+      message_id: message_id,
+      emoji: emoji,
+      present: not reaction_present?(message_id, user_id, emoji)
+    })
   end
 
   def mark_delivered(message_id, user_id, expected_room_id \\ nil) do
@@ -1927,15 +1886,17 @@ defmodule Narada.Chat do
   ## Internal
 
   @doc false
-  def message_multi(%Multi{} = multi, name, %Room{} = room, sender_id, attrs, opts \\ []) do
-    params =
-      attrs
-      |> stringify_keys()
-      |> Map.put("room_id", room.id)
-      |> Map.put("sender_id", sender_id)
-      |> Map.put_new("type", "text")
-      |> Map.put_new("custom", %{})
-      |> Map.put_new("silent", false)
+  @spec message_multi(Multi.t(), term(), %Room{}, String.t(), MessageParams.Send.t(), keyword()) ::
+          Multi.t()
+  def message_multi(
+        %Multi{} = multi,
+        name,
+        %Room{} = room,
+        sender_id,
+        %MessageParams.Send{} = params,
+        opts \\ []
+      ) do
+    request = MessageParams.Send.fingerprint_input(params)
 
     multi
     |> Multi.run({name, :ledger}, fn repo, _changes ->
@@ -1944,9 +1905,9 @@ defmodule Narada.Chat do
                repo,
                room.id,
                sender_id,
-               params["client_message_id"],
+               params.client_message_id,
                "message.create",
-               params
+               request
              ),
            :ok <- authorize_send_locked(repo, ledger, sender_id, opts) do
         {:ok, ledger}
@@ -1961,13 +1922,20 @@ defmodule Narada.Chat do
           nil -> {:error, :operation_corrupt}
         end
       else
-        attrs =
-          Map.merge(params, %{
-            "sequence" => ledger.sequence,
-            "revision" => 1,
-            "last_event_sequence" => ledger.sequence,
-            "request_fingerprint" => ledger.fingerprint
-          })
+        attrs = %{
+          room_id: room.id,
+          sender_id: sender_id,
+          body: params.body,
+          type: params.type,
+          custom: params.custom,
+          silent: params.silent,
+          client_message_id: params.client_message_id,
+          reply_to_id: params.reply_to_id,
+          sequence: ledger.sequence,
+          revision: 1,
+          last_event_sequence: ledger.sequence,
+          request_fingerprint: ledger.fingerprint
+        }
 
         repo.insert(Message.changeset(%Message{}, attrs))
       end
@@ -1997,11 +1965,11 @@ defmodule Narada.Chat do
         ledger.replay ->
           {:ok, :replayed}
 
-        is_nil(params["client_message_id"]) ->
+        is_nil(params.client_message_id) ->
           {:ok, :not_recorded}
 
         true ->
-          Ledger.record_operation(repo, params["client_message_id"], %{
+          Ledger.record_operation(repo, params.client_message_id, %{
             room_id: room.id,
             actor_id: sender_id,
             operation_type: "message.create",
@@ -2051,7 +2019,7 @@ defmodule Narada.Chat do
 
   defp add_message_delivery_steps(multi, name, room, sender_id, params, opts) do
     multi =
-      if Map.get(params, "silent", false) do
+      if params.silent do
         Multi.put(multi, {name, :recipient_ids}, [])
       else
         multi
@@ -2233,25 +2201,27 @@ defmodule Narada.Chat do
     if Params.uuid?(value), do: {:ok, value}, else: {:error, reason}
   end
 
-  # Policy decides first (membership, frozen, send flags, the edit window); the message
-  # rules (author, deleted, managed) come after it.
+  # The message rules (system, author, deleted) come before `Policy`, so a deleted message in
+  # a frozen room is `message_deleted` and another member's message is `forbidden`.
   defp editable?(message, room, user_id) do
-    with :ok <-
-           authorize_action(room, user_id, :edit_own, %{age_seconds: message_age_seconds(message)}) do
-      message_rules(message, user_id)
+    with :ok <- message_rules(message, user_id) do
+      authorize_action(room, user_id, :edit_own, %{age_seconds: message_age_seconds(message)})
     end
   end
-
-  defp deletable?(message, user_id), do: message_rules(message, user_id)
 
   defp message_rules(message, user_id) do
     cond do
+      system_message?(message) -> {:error, :system_message}
       message.sender_id != user_id -> {:error, :forbidden}
       not is_nil(message.deleted_at) -> {:error, :message_deleted}
-      managed_message?(message) -> {:error, :system_message}
       true -> :ok
     end
   end
+
+  defp check_revision(%Message{revision: revision}, revision), do: :ok
+
+  defp check_revision(%Message{revision: current}, _expected),
+    do: {:error, {:stale_revision, current}}
 
   defp hideable?(message) do
     if is_nil(message.deleted_at), do: :ok, else: {:error, :message_deleted}
@@ -2259,10 +2229,6 @@ defmodule Narada.Chat do
 
   defp mutable_state?(%Message{deleted_at: nil}), do: :ok
   defp mutable_state?(%Message{}), do: {:error, :message_deleted}
-
-  defp managed_message?(message) do
-    message.type == "system" or message.silent
-  end
 
   defp message_age_seconds(message),
     do: DateTime.diff(DateTime.utc_now(), message.inserted_at, :second)

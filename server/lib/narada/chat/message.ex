@@ -5,6 +5,16 @@ defmodule Narada.Chat.Message do
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
   @types ~w(text system custom attachment image file audio)
+  @body_max 10_000
+  @custom_max_bytes 16_384
+
+  @doc "The longest `body`, in Unicode code points."
+  @spec body_max() :: pos_integer()
+  def body_max, do: @body_max
+
+  @doc "The largest `custom`, as its compact JSON encoding in bytes."
+  @spec custom_max_bytes() :: pos_integer()
+  def custom_max_bytes, do: @custom_max_bytes
 
   schema "messages" do
     field :sender_id, :binary_id
@@ -48,7 +58,8 @@ defmodule Narada.Chat.Message do
     ])
     |> validate_required([:room_id, :type])
     |> validate_inclusion(:type, @types)
-    |> validate_length(:body, max: 10_000)
+    |> validate_length(:body, max: @body_max, count: :codepoints)
+    |> validate_custom_size()
     |> validate_number(:sequence, greater_than: 0)
     |> validate_number(:revision, greater_than: 0)
     |> validate_number(:last_event_sequence, greater_than: 0)
@@ -59,5 +70,17 @@ defmodule Narada.Chat.Message do
     )
     |> check_constraint(:sequence, name: :messages_ledger_fields_complete)
     |> foreign_key_constraint(:reply_to_id, name: :messages_reply_to_same_room_fkey)
+  end
+
+  defp validate_custom_size(changeset) do
+    validate_change(changeset, :custom, fn :custom, custom ->
+      if byte_size(Jason.encode!(custom)) > @custom_max_bytes,
+        do: [
+          custom:
+            {"should be at most %{count} byte(s)",
+             validation: :length, kind: :max, count: @custom_max_bytes, type: :map}
+        ],
+        else: []
+    end)
   end
 end

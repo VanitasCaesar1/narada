@@ -73,7 +73,7 @@ All configuration is by environment variable, read in `server/config/runtime.exs
 
 ## Admin API
 
-The admin API lives under `/admin/v1`. Every request sends `Authorization: Bearer <key>` (see Admin keys). Users are addressed by JWT subject, percent-encoded in paths (`auth0|abc` becomes `auth0%7Cabc`). Rooms are addressed by `external_key` on the upsert and by the room id it returns everywhere else. Errors use one envelope with a stable `code`.
+The admin API lives under `/admin/v1`. Every request sends `Authorization: Bearer <key>` (see Admin keys). Users are addressed by JWT subject, percent-encoded in paths (`auth0|abc` becomes `auth0%7Cabc`). Rooms are addressed by `external_key` on the upsert and by the room id it returns everywhere else. Errors use one envelope with a stable `code`. A message the admin API posts under a member's id belongs to that member, who can edit and delete it like one they sent; only `system` messages are immutable.
 
 | Method and path | Success | Errors |
 |---|---|---|

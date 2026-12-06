@@ -2,7 +2,7 @@ defmodule NaradaWeb.RoomChannel do
   use NaradaWeb, :channel
   alias Narada.Chat
   alias Narada.Ledger
-  alias NaradaWeb.{ErrorJSON, MessageJSON, RoomJSON}
+  alias NaradaWeb.{ErrorJSON, MessageJSON, MessageParams, Params, RoomJSON}
   alias NaradaWeb.Presence
 
   @client_events ~w(message:send typing receipt:delivered receipt:read message:edit message:delete message:hide reaction:toggle reaction:set)
@@ -63,17 +63,9 @@ defmodule NaradaWeb.RoomChannel do
 
   @impl true
   def handle_in("message:send", payload, socket) when is_map(payload) do
-    attrs = %{
-      body: payload["body"],
-      type: payload["type"] || "text",
-      custom: payload["custom"] || %{},
-      silent: payload["silent"] || false,
-      reply_to_id: payload["reply_to_id"],
-      client_message_id: payload["client_message_id"]
-    }
-
     with :ok <- Narada.RateLimit.check(socket.assigns.user_id, :send),
-         {:ok, msg} <- Chat.send_message(socket.assigns.room_id, socket.assigns.user_id, attrs) do
+         {:ok, params} <- MessageParams.send(payload),
+         {:ok, msg} <- Chat.send_message(socket.assigns.room_id, socket.assigns.user_id, params) do
       socket =
         if Map.get(socket.assigns, :typing, false), do: set_typing(socket, false), else: socket
 
@@ -136,60 +128,20 @@ defmodule NaradaWeb.RoomChannel do
 
   def handle_in("message:edit", payload, socket) when is_map(payload) do
     with {:ok, message_id} <- message_id(payload),
-         body when is_binary(body) <- payload["body"] do
-      result =
-        case optional_revision_and_operation(payload) do
-          {:ok, nil, nil} ->
-            Chat.edit_message(message_id, socket.assigns.user_id, socket.assigns.room_id, body)
-
-          {:ok, expected_revision, operation_id} ->
-            Chat.edit_message(
-              message_id,
-              socket.assigns.user_id,
-              socket.assigns.room_id,
-              body,
-              expected_revision,
-              operation_id
-            )
-
-          {:error, reason} ->
-            {:error, reason}
-        end
-
-      case result do
-        {:ok, msg} -> {:reply, {:ok, MessageJSON.message(msg)}, socket}
-        {:error, reason} -> error_reply(reason, socket)
-      end
+         {:ok, params} <- MessageParams.edit(payload, message_id),
+         {:ok, msg} <- Chat.edit_message(socket.assigns.user_id, socket.assigns.room_id, params) do
+      {:reply, {:ok, MessageJSON.message(msg)}, socket}
     else
       {:error, reason} -> error_reply(reason, socket)
-      _ -> error_reply(:invalid_payload, socket)
     end
   end
 
   def handle_in("message:delete", payload, socket) when is_map(payload) do
-    with {:ok, message_id} <- message_id(payload) do
-      result =
-        case optional_revision_and_operation(payload) do
-          {:ok, nil, nil} ->
-            Chat.delete_message(message_id, socket.assigns.user_id, socket.assigns.room_id)
-
-          {:ok, expected_revision, operation_id} ->
-            Chat.delete_message(
-              message_id,
-              socket.assigns.user_id,
-              socket.assigns.room_id,
-              expected_revision,
-              operation_id
-            )
-
-          {:error, reason} ->
-            {:error, reason}
-        end
-
-      case result do
-        {:ok, msg} -> {:reply, {:ok, MessageJSON.message(msg)}, socket}
-        {:error, reason} -> error_reply(reason, socket)
-      end
+    with {:ok, message_id} <- message_id(payload),
+         {:ok, params} <- MessageParams.delete(payload, message_id),
+         {:ok, msg} <-
+           Chat.delete_message(socket.assigns.user_id, socket.assigns.room_id, params) do
+      {:reply, {:ok, MessageJSON.message(msg)}, socket}
     else
       {:error, reason} -> error_reply(reason, socket)
     end
@@ -209,7 +161,12 @@ defmodule NaradaWeb.RoomChannel do
   def handle_in("reaction:toggle", payload, socket) when is_map(payload) do
     with :ok <- Narada.RateLimit.check(socket.assigns.user_id, :reaction),
          {:ok, message_id} <- message_id(payload),
-         {:ok, emoji} <- required_string(payload, "emoji") do
+         {:ok, emoji} <-
+           Params.fetch(payload, "emoji", :string,
+             required: true,
+             min: 1,
+             reason: :invalid_payload
+           ) do
       case Chat.toggle_reaction(
              message_id,
              socket.assigns.user_id,
@@ -227,26 +184,12 @@ defmodule NaradaWeb.RoomChannel do
   def handle_in("reaction:set", payload, socket) when is_map(payload) do
     with :ok <- Narada.RateLimit.check(socket.assigns.user_id, :reaction),
          {:ok, message_id} <- message_id(payload),
-         {:ok, emoji} <- required_string(payload, "emoji"),
-         present when is_boolean(present) <- payload["present"],
-         {:ok, operation_id} <- cast_id(payload["operation_id"], :invalid_operation_id) do
-      case Chat.set_reaction(
-             message_id,
-             socket.assigns.user_id,
-             emoji,
-             present,
-             socket.assigns.room_id,
-             operation_id
-           ) do
-        {:ok, state} ->
-          {:reply, {:ok, MessageJSON.reaction_state(state, present)}, socket}
-
-        {:error, reason} ->
-          error_reply(reason, socket)
-      end
+         {:ok, params} <- MessageParams.reaction(payload, message_id),
+         {:ok, state} <-
+           Chat.set_reaction(socket.assigns.user_id, socket.assigns.room_id, params) do
+      {:reply, {:ok, MessageJSON.reaction_state(state, params.present)}, socket}
     else
       {:error, reason} -> error_reply(reason, socket)
-      _ -> error_reply(:invalid_payload, socket)
     end
   end
 
@@ -258,45 +201,10 @@ defmodule NaradaWeb.RoomChannel do
   defp error_reply(reason, socket),
     do: {:reply, {:error, ErrorJSON.from_reason(reason)}, socket}
 
-  defp cast_id(value, reason) do
-    case Ecto.UUID.cast(value) do
-      {:ok, id} -> {:ok, id}
-      :error -> {:error, reason}
-    end
-  end
-
-  defp required_string(payload, key) do
-    case payload[key] do
-      value when is_binary(value) and value != "" -> {:ok, value}
-      _ -> {:error, :invalid_payload}
-    end
-  end
+  defp cast_id(value, reason),
+    do: if(Params.uuid?(value), do: {:ok, value}, else: {:error, reason})
 
   # `message_id` names the target of the event: missing, malformed or unknown are all
   # `message_not_found`.
   defp message_id(payload), do: cast_id(payload["message_id"], :message_not_found)
-
-  defp optional_revision_and_operation(%{
-         "expected_revision" => revision,
-         "operation_id" => operation_id
-       })
-       when is_integer(revision) and revision >= 1 do
-    case Ecto.UUID.cast(operation_id) do
-      {:ok, operation_id} -> {:ok, revision, operation_id}
-      :error -> {:error, :invalid_operation_id}
-    end
-  end
-
-  defp optional_revision_and_operation(payload) do
-    cond do
-      is_nil(payload["expected_revision"]) and is_nil(payload["operation_id"]) ->
-        {:ok, nil, nil}
-
-      is_nil(payload["operation_id"]) ->
-        {:error, :invalid_operation_id}
-
-      true ->
-        {:error, :invalid_expected_revision}
-    end
-  end
 end

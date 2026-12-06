@@ -1,5 +1,6 @@
 defmodule Narada.MembershipEpochsTest do
   use Narada.DataCase, async: false
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.Chat
   alias Narada.Chat.RoomMember
@@ -11,7 +12,7 @@ defmodule Narada.MembershipEpochsTest do
 
     room = group_room_fixture(admin_id, [member_id])
 
-    {:ok, visible} = Chat.send_message(room.id, admin_id, %{body: "before leave"})
+    {:ok, visible} = Chat.send_message(room.id, admin_id, %Send{body: "before leave"})
     assert {:ok, _member} = Chat.remove_member(room.id, admin_id, member_id)
     refute Chat.member?(room.id, member_id)
 
@@ -19,7 +20,7 @@ defmodule Narada.MembershipEpochsTest do
       Repo.get_by!(RoomMember, room_id: room.id, user_id: member_id, generation: 1)
 
     assert first_epoch.left_sequence == 2
-    assert {:ok, _after_leave} = Chat.send_message(room.id, admin_id, %{body: "after leave"})
+    assert {:ok, _after_leave} = Chat.send_message(room.id, admin_id, %Send{body: "after leave"})
 
     assert {:ok, history} = Ledger.history(room.id, member_id, generation: 1)
     assert Enum.map(history.data, & &1.id) == [visible.id]

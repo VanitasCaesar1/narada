@@ -1,5 +1,6 @@
 defmodule NaradaWeb.RoomControllerTest do
   use NaradaWeb.ConnCase, async: true
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.Chat
   alias Narada.TestToken
@@ -47,7 +48,7 @@ defmodule NaradaWeb.RoomControllerTest do
 
   test "authenticated read endpoint marks a room message read", context do
     %{conn: conn, room: room, user_id: user_id, peer_id: peer_id} = context
-    assert {:ok, message} = Chat.send_message(room.id, peer_id, %{body: "please read"})
+    assert {:ok, message} = Chat.send_message(room.id, peer_id, %Send{body: "please read"})
     assert Chat.get_member(room.id, user_id).unread_count == 1
 
     response =
@@ -73,7 +74,7 @@ defmodule NaradaWeb.RoomControllerTest do
 
   test "v1 history and event replay use bounded sequence cursors", context do
     %{conn: conn, room: room, peer_id: peer_id} = context
-    for body <- ~w(one two three), do: Chat.send_message(room.id, peer_id, %{body: body})
+    for body <- ~w(one two three), do: Chat.send_message(room.id, peer_id, %Send{body: body})
 
     history =
       conn
@@ -172,7 +173,7 @@ defmodule NaradaWeb.RoomControllerTest do
         %{user_id: peer_id, role: "member"}
       ])
 
-    assert {:ok, message} = Chat.send_message(other_room.id, peer_id, %{body: "other"})
+    assert {:ok, message} = Chat.send_message(other_room.id, peer_id, %Send{body: "other"})
 
     response =
       conn

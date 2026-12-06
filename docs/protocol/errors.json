@@ -263,14 +263,14 @@
     "status": 422,
     "client_action": "give_up",
     "message": "System messages cannot be changed.",
-    "meaning": "System and silent messages are managed by the host."
+    "meaning": "Only messages of type `system`, which the server writes, cannot be edited or deleted."
   },
   {
     "code": "reserved_type",
     "status": 422,
     "client_action": "fix_request",
     "message": "This message type is reserved for the server.",
-    "meaning": "Clients may not send `system` messages or silent messages."
+    "meaning": "Clients may not send messages of type `system`."
   },
   {
     "code": "file_too_large",

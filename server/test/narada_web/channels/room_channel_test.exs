@@ -1,5 +1,6 @@
 defmodule NaradaWeb.RoomChannelTest do
   use NaradaWeb.ChannelCase, async: false
+  alias Narada.Chat.MessageParams.Send
 
   alias Narada.Chat
   alias Narada.Chat.{Message, MessageHide, Reaction}
@@ -134,7 +135,7 @@ defmodule NaradaWeb.RoomChannelTest do
   test "joined room binds reply and every message mutation to that room", %{u1: u1, u2: u2} do
     {:ok, joined_room} = direct_room("joined", u1, u2)
     {:ok, other_room} = direct_room("other", u1, u2)
-    {:ok, target} = Chat.send_message(other_room.id, u1, %{body: "must stay unchanged"})
+    {:ok, target} = Chat.send_message(other_room.id, u1, %Send{body: "must stay unchanged"})
 
     {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
     {:ok, _, socket} = subscribe_and_join(socket, "room:#{joined_room.id}", %{})
@@ -143,7 +144,8 @@ defmodule NaradaWeb.RoomChannelTest do
     reply_ref =
       push(socket, "message:send", %{
         "body" => "cross-room reply",
-        "reply_to_id" => target.id
+        "reply_to_id" => target.id,
+        "client_message_id" => Ecto.UUID.generate()
       })
 
     assert_reply reply_ref, :error, reply_error, 5_000
@@ -152,8 +154,8 @@ defmodule NaradaWeb.RoomChannelTest do
              wire(reply_error)
 
     commands = [
-      {"message:edit", %{"message_id" => target.id, "body" => "changed"}},
-      {"message:delete", %{"message_id" => target.id}},
+      {"message:edit", Map.merge(%{"message_id" => target.id, "body" => "changed"}, op())},
+      {"message:delete", Map.merge(%{"message_id" => target.id}, op())},
       {"message:hide", %{"message_id" => target.id}},
       {"reaction:toggle", %{"message_id" => target.id, "emoji" => "👍"}}
     ]
@@ -170,7 +172,7 @@ defmodule NaradaWeb.RoomChannelTest do
     refute Repo.get_by(MessageHide, message_id: target.id, user_id: u1)
     refute Repo.get_by(Reaction, message_id: target.id, user_id: u1)
 
-    valid_ref = push(socket, "message:send", %{"body" => "channel still alive"})
+    valid_ref = push(socket, "message:send", send_body("channel still alive"))
     assert_reply valid_ref, :ok, %{room_id: room_id}, 5_000
     assert room_id == joined_room.id
   end
@@ -202,7 +204,7 @@ defmodule NaradaWeb.RoomChannelTest do
       assert details["reason"] == reason
     end)
 
-    valid_ref = push(socket, "message:send", %{"body" => "still connected"})
+    valid_ref = push(socket, "message:send", send_body("still connected"))
     assert_reply valid_ref, :ok, %{body: "still connected"}, 5_000
   end
 
@@ -243,7 +245,7 @@ defmodule NaradaWeb.RoomChannelTest do
     assert_receive {:DOWN, ^monitor, :process, _, :normal}, 5_000
     refute_receive {:DOWN, ^other_monitor, :process, _, _}, 200
 
-    ref = push(other_socket, "message:send", %{"body" => "still connected"})
+    ref = push(other_socket, "message:send", send_body("still connected"))
     assert_reply ref, :ok, %{body: "still connected"}, 5_000
     refute Chat.member?(room.id, member_id)
     assert Chat.member?(other.id, member_id)
@@ -251,7 +253,7 @@ defmodule NaradaWeb.RoomChannelTest do
 
   describe "policy refusals" do
     setup %{room: room, u1: u1, u2: u2} do
-      {:ok, message} = Chat.send_message(room.id, u1, %{body: "before"})
+      {:ok, message} = Chat.send_message(room.id, u1, %Send{body: "before"})
       {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
       {:ok, _, socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
       flush_presence()
@@ -326,6 +328,10 @@ defmodule NaradaWeb.RoomChannelTest do
     end
   end
 
+  defp send_body(body), do: %{"body" => body, "client_message_id" => Ecto.UUID.generate()}
+
+  defp op, do: %{"expected_revision" => 1, "operation_id" => Ecto.UUID.generate()}
+
   defp assert_reason(socket, event, payload, code) do
     ref = push(socket, event, payload)
     assert_reply ref, :error, error, 5_000
@@ -334,9 +340,9 @@ defmodule NaradaWeb.RoomChannelTest do
 
   defp all_writes(socket, message) do
     [
-      {"message:send", %{"body" => "x"}},
-      {"message:edit", %{"message_id" => message.id, "body" => "y"}},
-      {"message:delete", %{"message_id" => message.id}},
+      {"message:send", send_body("x")},
+      {"message:edit", Map.merge(%{"message_id" => message.id, "body" => "y"}, op())},
+      {"message:delete", Map.merge(%{"message_id" => message.id}, op())},
       {"reaction:toggle", %{"message_id" => message.id, "emoji" => "👍"}}
     ]
     |> Enum.map(fn {event, payload} -> {socket, event, payload} end)
