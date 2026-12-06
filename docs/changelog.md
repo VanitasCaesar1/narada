@@ -4,6 +4,23 @@ Every change to the `/api/v1` and `/admin/v1` contract is recorded under its fea
 `GET /api/v1/server` reports the current `feature_level`. A level grows by one with each
 additive change inside v1; a breaking change waits for `/api/v2`.
 
+## Feature level 5
+
+Additive changes inside v1.
+
+- Every `/api/v1` route and every client socket event now has a rate limit class, where only
+  send, reaction, upload and typing were limited before. `GET /api/v1/server` reports six
+  more keys in `limits.rate_limits`, so it lists ten classes: `read`, `write`, `sync`,
+  `socket_ticket`, `receipt` and `presence` join `send`, `reaction`, `upload` and `typing`.
+  Defaults per user per minute per node are 600, 120, 120, 30, 600 and 60. An operator sets
+  each one with `NARADA_RATE_LIMIT_<CLASS>`, and `0` turns it off.
+- Every client operation can now answer `429` `rate_limited` with `Retry-After` and
+  `details.retry_after`. The defaults leave room for recovery traffic: a cold-start sync, an
+  event catch-up and receipts for an active group do not hit them.
+- On the socket, a limited `typing` or `receipt:delivered` is dropped with an empty reply.
+  Any other limited event replies `rate_limited`. See `protocol/realtime.md`.
+- The admin API (`/admin/v1`) is not limited.
+
 ## Feature level 4
 
 Additive changes inside v1.

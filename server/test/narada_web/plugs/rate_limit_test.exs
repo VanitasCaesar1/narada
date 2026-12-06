@@ -6,13 +6,17 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
   alias NaradaWeb.Plugs.RateLimit, as: RateLimitPlug
 
   defp exhaust(user_id, action) do
-    limit = Enum.count(1..100, fn _ -> RateLimit.check(user_id, action) == :ok end)
-    assert limit in [20, 40, 60]
+    limit = Narada.Limits.rate_limit(action)
+
+    assert Enum.count(1..(limit + 1), fn _ -> RateLimit.check(user_id, action) == :ok end) ==
+             limit
   end
 
-  test "init rejects an action without a limit" do
-    assert_raise ArgumentError, fn -> RateLimitPlug.init(action: :nope) end
-    assert RateLimitPlug.init(action: :send) == :send
+  defp routed(user_id, controller, action) do
+    Plug.Test.conn(:post, "/")
+    |> Plug.Conn.assign(:current_user_id, user_id)
+    |> Plug.Conn.put_private(:phoenix_controller, controller)
+    |> Plug.Conn.put_private(:phoenix_action, action)
   end
 
   test "a limited request gets 429 with retry-after in the header and in details" do
@@ -20,9 +24,9 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
     exhaust(user_id, :send)
 
     conn =
-      Plug.Test.conn(:post, "/")
-      |> Plug.Conn.assign(:current_user_id, user_id)
-      |> RateLimitPlug.call(:send)
+      user_id
+      |> routed(NaradaWeb.RoomController, :send_message)
+      |> RateLimitPlug.call(RateLimitPlug.init([]))
 
     assert conn.halted
     assert conn.status == 429
@@ -40,7 +44,13 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
   end
 
   test "a request without a caller passes through" do
-    conn = RateLimitPlug.call(Plug.Test.conn(:post, "/"), :send)
+    conn = RateLimitPlug.call(Plug.Test.conn(:post, "/"), [])
+    refute conn.halted
+  end
+
+  test "a route without a class passes through" do
+    user_id = Ecto.UUID.generate()
+    conn = RateLimitPlug.call(routed(user_id, NaradaWeb.NoSuchController, :nope), [])
     refute conn.halted
   end
 
@@ -77,6 +87,36 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
 
       edited = patch(conn, "/api/v1/rooms/#{room.id}/messages/#{message_id}", %{"body" => "y"})
       refute edited.status == 429
+    end
+
+    test "each class has its own count", ctx do
+      %{conn: conn, user_id: user_id} = ctx
+
+      for {class, path, method} <- [
+            {:read, "/api/v1/server", :get},
+            {:sync, "/api/v1/sync", :get},
+            {:socket_ticket, "/api/v1/socket-ticket", :post},
+            {:write, "/api/v1/devices/current", :delete},
+            {:receipt, "/api/v1/rooms/#{ctx.room.id}/read", :post}
+          ] do
+        exhaust(user_id, class)
+        limited = dispatch(conn, @endpoint, method, path)
+        assert json_response(limited, 429)["error"]["code"] == "rate_limited"
+        assert [_] = get_resp_header(limited, "retry-after")
+      end
+
+      # Every other class still has its allowance.
+      assert RateLimit.check(user_id, :presence) == :ok
+      assert RateLimit.check(user_id, :typing) == :ok
+    end
+
+    test "a request over a limit never reaches the controller", ctx do
+      %{conn: conn, user_id: user_id} = ctx
+      exhaust(user_id, :read)
+      limited = get(conn, "/api/v1/rooms/#{ctx.room.id}")
+      assert limited.halted
+      assert limited.status == 429
+      refute Map.has_key?(limited.private, :phoenix_controller)
     end
 
     test "reaction and upload have their own limits", ctx do

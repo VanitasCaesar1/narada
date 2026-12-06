@@ -324,13 +324,22 @@ defmodule Narada.ConfigTest do
       assert Config.rate_limit!(:upload, "10000") == 10_000
     end
 
+    test "every rate limit class parses" do
+      assert Narada.Limits.rate_limit_actions() |> Enum.sort() ==
+               ~w(presence reaction read receipt send socket_ticket sync typing upload write)a
+
+      for action <- Narada.Limits.rate_limit_actions() do
+        assert Config.rate_limit!(action, nil) == nil
+        assert Config.rate_limit!(action, "") == nil
+        assert Config.rate_limit!(action, "0") == 0
+        assert Config.rate_limit!(action, " 77 ") == 77
+        assert Config.rate_limit!(action, "10000") == 10_000
+      end
+    end
+
     test "anything else raises, naming the variable of that action" do
-      for {action, name} <- [
-            send: "NARADA_RATE_LIMIT_SEND",
-            reaction: "NARADA_RATE_LIMIT_REACTION",
-            upload: "NARADA_RATE_LIMIT_UPLOAD",
-            typing: "NARADA_RATE_LIMIT_TYPING"
-          ],
+      for action <- Narada.Limits.rate_limit_actions(),
+          name = "NARADA_RATE_LIMIT_" <> (action |> Atom.to_string() |> String.upcase()),
           bad <- ["-1", "10001", "abc", "1.5"] do
         assert_raise RuntimeError, ~r/#{name}/, fn -> Config.rate_limit!(action, bad) end
       end

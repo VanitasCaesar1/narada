@@ -277,6 +277,33 @@ defmodule NaradaWeb.PresenceChannelTest do
              wire(error)
   end
 
+  test "event_classes puts every presence event in one class" do
+    assert NaradaWeb.PresenceChannel.event_classes() ==
+             %{"query" => :presence, "intent:set" => :presence, "activity:set" => :presence}
+  end
+
+  test "a limited presence event replies rate_limited", context do
+    {:ok, _, socket} =
+      subscribe_and_join(
+        context.viewer_socket,
+        "presence:#{context.viewer_id}",
+        join_payload()
+      )
+
+    for _ <- 1..Narada.Limits.rate_limit(:presence),
+        do: Narada.RateLimit.check(context.viewer_id, :presence)
+
+    for {event, payload} <- [
+          {"query", %{"user_ids" => []}},
+          {"intent:set", %{"intent" => "online", "version" => 1}},
+          {"activity:set", %{"activity" => "idle"}}
+        ] do
+      ref = push(socket, event, payload)
+      assert_reply ref, :error, error
+      assert %{"code" => "rate_limited", "details" => %{"retry_after" => _}} = wire(error)
+    end
+  end
+
   defp join_payload(overrides \\ %{}) do
     Map.merge(
       %{"activity" => "active", "user_ids" => []},

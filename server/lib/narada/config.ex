@@ -27,6 +27,7 @@ defmodule Narada.Config do
 
   @max_upload_bytes 5_368_709_120
   @max_rate_limit 10_000
+  @rate_limit_actions Narada.Limits.rate_limit_actions()
 
   @doc """
   Parses `NARADA_UPLOAD_MAX_BYTES`: an integer from 1 to #{@max_upload_bytes} (the largest
@@ -78,11 +79,12 @@ defmodule Narada.Config do
   end
 
   @doc """
-  Parses `NARADA_RATE_LIMIT_<ACTION>` for `action` (`:send`, `:reaction`, `:upload` or
-  `:typing`): requests per minute, an integer from 0 to #{@max_rate_limit}, where `0` turns
+  Parses `NARADA_RATE_LIMIT_<ACTION>` for `action`, one of `Narada.Limits.rate_limit_actions/0`
+  (`:send`, `:reaction`, `:upload`, `:typing`, `:read`, `:write`, `:sync`, `:socket_ticket`,
+  `:receipt` or `:presence`): requests per minute, an integer from 0 to #{@max_rate_limit}, where `0` turns
   the limit off. Unset or empty gives `nil` (the default). Anything else raises.
   """
-  def rate_limit!(action, value) when action in [:send, :reaction, :upload, :typing] do
+  def rate_limit!(action, value) when action in @rate_limit_actions do
     name = "NARADA_RATE_LIMIT_" <> (action |> Atom.to_string() |> String.upcase())
 
     case value do

@@ -6,9 +6,6 @@ defmodule NaradaWeb.RoomController do
 
   action_fallback NaradaWeb.FallbackController
 
-  plug NaradaWeb.Plugs.RateLimit, [action: :send] when action in [:send_message]
-  plug NaradaWeb.Plugs.RateLimit, [action: :reaction] when action in [:set_reaction]
-
   def inbox(conn, _params) do
     with {:ok, archived} <-
            Params.fetch(conn.query_params, "archived", :boolean,
