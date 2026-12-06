@@ -8,7 +8,7 @@ defmodule NaradaWeb.SyncController do
 
     with {:ok, result} <-
            Narada.Sync.fetch(conn.assigns.current_user_id, params["cursor"], limit: limit) do
-      json(conn, result)
+      json(conn, %{result | rooms: Enum.map(result.rooms, &NaradaWeb.RoomJSON.room/1)})
     end
   end
 

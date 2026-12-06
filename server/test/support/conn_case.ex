@@ -28,6 +28,7 @@ defmodule NaradaWeb.ConnCase do
       import Plug.Conn
       import Phoenix.ConnTest
       import NaradaWeb.ConnCase
+      import NaradaWeb.SpecAssertions
       import Narada.Fixtures
     end
   end

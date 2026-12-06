@@ -18,7 +18,7 @@ defmodule NaradaWeb.Admin.TokenController do
         data: %{
           token: token,
           token_type: "Bearer",
-          expires_at: DateTime.to_iso8601(expires_at),
+          expires_at: Narada.Timestamp.encode(expires_at),
           user_id: user.id,
           subject: user.subject
         }

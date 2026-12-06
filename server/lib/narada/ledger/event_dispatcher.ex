@@ -5,8 +5,8 @@ defmodule Narada.Ledger.EventDispatcher do
 
   alias Phoenix.PubSub
   alias Narada.Chat.{Room, RoomEvent}
-  alias Narada.Ledger
   alias Narada.Repo
+  alias NaradaWeb.RoomEventJSON
 
   def dispatch(room_id) do
     Repo.transaction(fn ->
@@ -38,7 +38,7 @@ defmodule Narada.Ledger.EventDispatcher do
   end
 
   defp publish(event) do
-    payload = Ledger.event_json(event)
+    payload = RoomEventJSON.event(event)
 
     PubSub.broadcast(
       Narada.PubSub,

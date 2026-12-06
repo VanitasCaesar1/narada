@@ -18,22 +18,19 @@ defmodule NaradaWeb.ReportControllerTest do
       |> put_req_header("authorization", "Bearer #{TestToken.sign(member_id)}")
       |> post("/api/messages/#{message.id}/report", %{"reason" => "abuse"})
 
-    assert %{
-             "data" => %{
-               "message_id" => message_id,
-               "room_id" => room_id,
-               "reporter_id" => reporter_id,
-               "content_type" => "message",
-               "audit_metadata" => audit_metadata
-             }
-           } = json_response(member_conn, 201)
+    report = assert_response(member_conn, 201, "Report")
+    assert_wire_timestamps(report)
+
+    assert %{"message_id" => message_id, "room_id" => room_id, "reporter_id" => reporter_id} =
+             report
 
     assert message_id == message.id
     assert room_id == room.id
     assert reporter_id == member_id
-    refute Map.has_key?(audit_metadata, "body")
-    refute Map.has_key?(json_response(member_conn, 201)["data"], "body_preview")
-    report_id = json_response(member_conn, 201)["data"]["id"]
+    refute Map.has_key?(report, "content_type")
+    refute Map.has_key?(report, "audit_metadata")
+    refute Map.has_key?(report, "body_preview")
+    report_id = report["id"]
 
     assert %Report{source_id: ^message_id, reporter_id: ^member_id} =
              Narada.Repo.get!(Report, report_id)

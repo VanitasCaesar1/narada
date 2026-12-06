@@ -2,7 +2,7 @@ defmodule NaradaWeb.PresenceChannel do
   use NaradaWeb, :channel
 
   alias Narada.Presence, as: AccountPresence
-  alias NaradaWeb.ErrorJSON
+  alias NaradaWeb.{ErrorJSON, PresenceJSON}
   alias NaradaWeb.Presence, as: DevicePresence
 
   @impl true
@@ -20,11 +20,11 @@ defmodule NaradaWeb.PresenceChannel do
         |> assign(:activity, activity)
 
       {:ok,
-       %{
+       PresenceJSON.join_reply(%{
          intent: own_intent.intent,
          version: own_intent.version,
          users: users
-       }, socket}
+       }), socket}
     else
       {:error, reason} -> {:error, ErrorJSON.from_reason(reason)}
     end
@@ -52,7 +52,7 @@ defmodule NaradaWeb.PresenceChannel do
   @impl true
   def handle_in("query", %{"user_ids" => user_ids}, socket) do
     case AccountPresence.query(socket.assigns.user_id, user_ids) do
-      {:ok, users} -> {:reply, {:ok, %{users: users}}, socket}
+      {:ok, users} -> {:reply, {:ok, PresenceJSON.query_reply(users)}, socket}
       {:error, reason} -> error_reply(reason, socket)
     end
   end
@@ -64,8 +64,7 @@ defmodule NaradaWeb.PresenceChannel do
       {:ok, updated} ->
         status = AccountPresence.status(socket.assigns.user_id).status
 
-        {:reply, {:ok, %{intent: updated.intent, version: updated.version, status: status}},
-         socket}
+        {:reply, {:ok, PresenceJSON.intent_reply(updated, status)}, socket}
 
       {:error, reason} ->
         error_reply(reason, socket)
@@ -88,7 +87,9 @@ defmodule NaradaWeb.PresenceChannel do
              end
            ) do
       status = AccountPresence.status(socket.assigns.user_id).status
-      {:reply, {:ok, %{activity: activity, status: status}}, assign(socket, :activity, activity)}
+
+      {:reply, {:ok, PresenceJSON.activity_reply(activity, status)},
+       assign(socket, :activity, activity)}
     else
       {:error, reason} -> error_reply(reason, socket)
     end

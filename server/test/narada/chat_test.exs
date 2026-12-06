@@ -2,6 +2,7 @@ defmodule Narada.ChatTest do
   use Narada.DataCase, async: false
   alias Narada.Chat
   alias Narada.Ledger
+  alias NaradaWeb.RoomJSON
 
   setup do
     u1 = Ecto.UUID.generate()
@@ -32,7 +33,7 @@ defmodule Narada.ChatTest do
     body = String.duplicate(family, 120)
     assert {:ok, _message} = Chat.send_message(room.id, u1, %{body: body})
     row = Enum.find(Chat.list_inbox(u2), &(&1.room.id == room.id))
-    assert Chat.inbox_json(row).last_message_preview == body
+    assert RoomJSON.room(row).last_message_preview == body
   end
 
   test "a message without a sender is rejected by the database", %{room: room, u1: u1} do
@@ -310,7 +311,7 @@ defmodule Narada.ChatTest do
     row = Enum.find(Chat.list_inbox(u1), &(&1.room.id == room.id))
 
     assert %{last_message_preview: "from the peer", last_message_sender_id: ^u2} =
-             Chat.inbox_json(row)
+             RoomJSON.room(row)
   end
 
   test "inbox rows batch the visible preview and unread count, matching per-room lookups",
@@ -330,17 +331,12 @@ defmodule Narada.ChatTest do
       batched = Chat.list_inbox(user)
 
       for row <- batched do
-        per_room =
-          row
-          |> Map.drop([:visible_last_message, :visible_unread_count])
-          |> Chat.inbox_json()
-
-        assert Chat.inbox_json(row) == per_room
+        assert RoomJSON.room(row) == RoomJSON.room(Chat.room_row(row.room, row.membership))
       end
     end
 
     [u3_group] = Chat.list_inbox(u3)
-    u3_json = Chat.inbox_json(u3_group)
+    u3_json = RoomJSON.room(u3_group)
     assert u3_json.last_message_preview == "after u3 joined"
     assert u3_json.unread_count == 1
 

@@ -93,10 +93,10 @@ expect_status 201
 BOB_TOKEN=$(field .data.token)
 
 req PUT /api/v1/devices/current "$ALICE_TOKEN" '{"installation_id":"smoke-alice-device","platform":"web"}'
-expect_status 201
+expect_status 200
 
 req PUT /api/v1/devices/current "$BOB_TOKEN" '{"installation_id":"smoke-bob-device","platform":"web"}'
-expect_status 201
+expect_status 200
 BOB_DEVICE=$(field .data.id)
 
 # --- 2. admin room upsert ------------------------------------------------------------

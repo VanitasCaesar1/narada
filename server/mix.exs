@@ -56,7 +56,9 @@ defmodule Narada.MixProject do
       {:bandit, "~> 1.5"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
-      {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false}
+      {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
+      {:jsv, "~> 0.28.0", only: :test},
+      {:yaml_elixir, "~> 2.12", only: [:dev, :test]}
     ]
   end
 

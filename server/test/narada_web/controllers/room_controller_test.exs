@@ -105,13 +105,15 @@ defmodule NaradaWeb.RoomControllerTest do
   test "room show carries kind and policy, and no type or flat capability keys", context do
     %{conn: conn, room: room, user_id: user_id} = context
 
-    data = conn |> get("/api/rooms/#{room.id}") |> json_response(200) |> Map.fetch!("data")
+    data = conn |> get("/api/rooms/#{room.id}") |> assert_response(200, "Room")
 
     assert data["kind"] == "direct"
 
     assert Enum.sort(Map.keys(data)) ==
-             Enum.sort(~w(id kind external_key name members policy unread_count
-                          notifications_muted archived))
+             Enum.sort(~w(id kind external_key name last_message_at last_message_preview
+                          last_message_sender_id unread_count high_water_sequence
+                          last_read_sequence membership_generation history_start_sequence
+                          notifications_muted archived hidden members policy))
 
     assert %{
              "permissions" => permissions,

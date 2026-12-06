@@ -5,6 +5,7 @@ defmodule NaradaWeb.ChannelCase do
     quote do
       import Phoenix.ChannelTest
       import NaradaWeb.ChannelCase
+      import NaradaWeb.SpecAssertions
       import Narada.Fixtures
       @endpoint NaradaWeb.Endpoint
     end

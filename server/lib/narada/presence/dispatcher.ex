@@ -3,7 +3,7 @@ defmodule Narada.Presence.Dispatcher do
 
   alias Narada.Chat
   alias Narada.Presence
-  alias NaradaWeb.Endpoint
+  alias NaradaWeb.{Endpoint, PresenceJSON}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -42,7 +42,7 @@ defmodule Narada.Presence.Dispatcher do
   end
 
   defp broadcast_update(user_id) do
-    payload = Map.put(Presence.status(user_id), :user_id, user_id)
+    payload = PresenceJSON.updated(user_id, Presence.status(user_id))
 
     user_id
     |> Chat.presence_viewer_ids()

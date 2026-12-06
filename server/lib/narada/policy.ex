@@ -216,7 +216,7 @@ defmodule Narada.Policy do
   defp window_closed("delete_own"), do: :delete_window_closed
 
   defp format_datetime(nil), do: nil
-  defp format_datetime(%DateTime{} = dt), do: DateTime.to_iso8601(dt)
+  defp format_datetime(%DateTime{} = dt), do: Narada.Timestamp.encode(dt)
 
   defp deep_merge(left, right) do
     Map.merge(left, right, fn

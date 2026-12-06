@@ -45,6 +45,7 @@ defmodule NaradaWeb.RoomChannelTest do
     {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
 
     assert {:ok, metadata, _socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
+    assert_schema(metadata, "RoomJoinReply")
 
     assert %{kind: "direct", policy: policy} = metadata
     assert policy.frozen == false
@@ -61,7 +62,14 @@ defmodule NaradaWeb.RoomChannelTest do
              membership_generation: 1,
              history_start_sequence: 1,
              last_read_sequence: 0,
-             read_watermarks: %{u1 => 0, u2 => 0},
+             read_watermarks:
+               Enum.sort_by(
+                 [
+                   %{room_id: room.id, user_id: u1, last_read_sequence: 0},
+                   %{room_id: room.id, user_id: u2, last_read_sequence: 0}
+                 ],
+                 & &1.user_id
+               ),
              unread_count: 0
            }
   end
@@ -94,12 +102,13 @@ defmodule NaradaWeb.RoomChannelTest do
                    client_message_id: ^client_message_id,
                    reactions: [],
                    receipts: [],
-                   inserted_at: inserted_at
-                 },
+                   created_at: created_at
+                 } = reply,
                  5_000
 
     assert room_id == room.id
-    assert %DateTime{} = inserted_at
+    assert_schema(reply, "Message")
+    assert created_at =~ ~r/\.\d{6}Z\z/
     assert_push "message.new", %{id: ^msg_id, body: "hello-ch"}, 5_000
     assert_push "message.new", %{id: ^msg_id, body: "hello-ch"}, 5_000
 
@@ -115,8 +124,10 @@ defmodule NaradaWeb.RoomChannelTest do
     ref2 = push(s2, "receipt:delivered", %{"message_id" => msg_id})
     assert_reply ref2, :ok, %{}, 5_000
     ref3 = push(s2, "receipt:read", %{"message_id" => msg_id})
-    assert_reply ref3, :ok, %{}, 5_000
-    assert_push "receipt.read", %{message_id: ^msg_id, through_sequence: 1}, 5_000
+    assert_reply ref3, :ok, %{message_id: ^msg_id, read: true} = read_state, 5_000
+    assert_schema(read_state, "ReadState")
+    assert_push "receipt.read", %{user_id: ^u2, last_read_sequence: 1} = watermark, 5_000
+    assert_schema(watermark, "Watermark")
     assert Chat.get_member(room.id, u2).unread_count == 0
   end
 

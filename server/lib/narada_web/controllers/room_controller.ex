@@ -2,6 +2,7 @@ defmodule NaradaWeb.RoomController do
   use NaradaWeb, :controller
   alias Narada.Chat
   alias Narada.Ledger
+  alias NaradaWeb.{MessageJSON, RoomEventJSON, RoomJSON}
 
   action_fallback NaradaWeb.FallbackController
 
@@ -10,12 +11,12 @@ defmodule NaradaWeb.RoomController do
 
   def inbox(conn, _params) do
     rows = Chat.list_inbox(conn.assigns.current_user_id)
-    json(conn, %{data: Enum.map(rows, &Chat.inbox_json/1)})
+    conn |> put_view(json: RoomJSON) |> render(:index, rooms: rows)
   end
 
   def archived(conn, _params) do
     rows = Chat.list_archived(conn.assigns.current_user_id)
-    json(conn, %{data: Enum.map(rows, &Chat.inbox_json/1)})
+    conn |> put_view(json: RoomJSON) |> render(:index, rooms: rows)
   end
 
   def show(conn, %{"id" => id}) do
@@ -24,7 +25,7 @@ defmodule NaradaWeb.RoomController do
     with {:ok, room} <- fetch_room(id),
          %Chat.RoomMember{} = membership <-
            Chat.get_member(room.id, user_id) || {:error, :not_member} do
-      json(conn, %{data: room_json(room, membership)})
+      conn |> put_view(json: RoomJSON) |> render(:show, row: Chat.room_row(room, membership))
     end
   end
 
@@ -34,7 +35,10 @@ defmodule NaradaWeb.RoomController do
 
     with {:ok, room} <- fetch_room(id),
          {:ok, msg} <- Chat.send_message(room.id, conn.assigns.current_user_id, attrs) do
-      conn |> put_status(:created) |> json(%{data: message_json(msg)})
+      conn
+      |> put_status(:created)
+      |> put_view(json: MessageJSON)
+      |> render(:show, message: msg)
     end
   end
 
@@ -42,13 +46,7 @@ defmodule NaradaWeb.RoomController do
     with {:ok, room} <- fetch_room(id),
          {:ok, opts} <- history_options(params),
          {:ok, page} <- Ledger.history(room.id, conn.assigns.current_user_id, opts) do
-      json(conn, %{
-        data: Enum.map(page.data, &message_json/1),
-        has_more: page.has_more,
-        next_before_sequence: page.next_before_sequence,
-        next_after_sequence: page.next_after_sequence,
-        history_start_sequence: page.history_start_sequence
-      })
+      conn |> put_view(json: MessageJSON) |> render(:history, page: page)
     end
   end
 
@@ -62,7 +60,7 @@ defmodule NaradaWeb.RoomController do
              limit: limit || 50,
              generation: generation
            ) do
-      json(conn, page)
+      conn |> put_view(json: RoomEventJSON) |> render(:index, page: page)
     end
   end
 
@@ -80,7 +78,7 @@ defmodule NaradaWeb.RoomController do
              expected_revision,
              operation_id
            ) do
-      json(conn, %{data: message_json(message)})
+      conn |> put_view(json: MessageJSON) |> render(:show, message: message)
     end
   end
 
@@ -96,7 +94,7 @@ defmodule NaradaWeb.RoomController do
              expected_revision,
              operation_id
            ) do
-      json(conn, %{data: message_json(message)})
+      conn |> put_view(json: MessageJSON) |> render(:show, message: message)
     end
   end
 
@@ -114,7 +112,9 @@ defmodule NaradaWeb.RoomController do
              room.id,
              operation_id
            ) do
-      json(conn, %{data: %{state: state, present: present}})
+      conn
+      |> put_view(json: MessageJSON)
+      |> render(:reaction_set, state: state, present: present)
     end
   end
 
@@ -123,19 +123,8 @@ defmodule NaradaWeb.RoomController do
 
     with {:ok, room} <- fetch_room(id),
          {:ok, receipt} <- Chat.mark_read(message_id, conn.assigns.current_user_id, room.id) do
-      membership = Chat.get_member(room.id, conn.assigns.current_user_id)
-
-      json(conn, %{
-        data: %{
-          room_id: room.id,
-          message_id: receipt.message_id,
-          read: true,
-          read_at: receipt.read_at,
-          unread_count: membership.unread_count,
-          last_read_sequence: membership.last_read_sequence,
-          high_water_sequence: room.high_water_sequence
-        }
-      })
+      state = Chat.read_state(receipt, room.id, conn.assigns.current_user_id)
+      conn |> put_view(json: RoomJSON) |> render(:read, state: state)
     end
   end
 
@@ -153,12 +142,7 @@ defmodule NaradaWeb.RoomController do
              around_message_id: params["around_message_id"],
              limit: limit || 25
            ) do
-      json(conn, %{
-        data: Enum.map(page.data, &message_json/1),
-        has_more: page.has_more,
-        next_cursor: page.next_cursor,
-        context: page.context
-      })
+      conn |> put_view(json: MessageJSON) |> render(:search, page: page)
     end
   end
 
@@ -192,38 +176,6 @@ defmodule NaradaWeb.RoomController do
       room -> {:ok, room}
     end
   end
-
-  defp room_json(room, membership) do
-    base = %{
-      id: room.id,
-      kind: room.kind,
-      external_key: room.external_key,
-      name: room.name,
-      members:
-        Enum.map(room.members || [], fn m ->
-          %{
-            user_id: m.user_id,
-            role: m.role,
-            display_name: m.display_name,
-            avatar_url: m.avatar_url
-          }
-        end)
-    }
-
-    base = Map.put(base, :policy, Narada.Policy.effective(room, membership))
-
-    if membership do
-      Map.merge(base, %{
-        unread_count: membership.unread_count,
-        notifications_muted: membership.notifications_muted,
-        archived: not is_nil(membership.archived_at)
-      })
-    else
-      base
-    end
-  end
-
-  defp message_json(m), do: Chat.message_json(m)
 
   defp history_options(params) do
     with {:ok, before} <- cursor_alias(params, "before", "before_sequence"),

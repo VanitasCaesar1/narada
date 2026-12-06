@@ -21,6 +21,7 @@ defmodule Narada.Chat do
   }
 
   alias Narada.{Accounts, Ledger, Policy, Presence, Push, Sync}
+  alias NaradaWeb.{MemberJSON, ReceiptJSON, RoomJSON}
   alias Phoenix.PubSub
 
   @max_members 100
@@ -660,7 +661,12 @@ defmodule Narada.Chat do
 
         case add_membership_epoch(room, member_attrs, actor_id: Accounts.system_user_id()) do
           {:ok, member} ->
-            broadcast(room.id, "member.added", member_payload(member))
+            broadcast(
+              room.id,
+              "member.added",
+              member |> MemberJSON.member() |> Map.put(:room_id, room.id)
+            )
+
             broadcast_inbox_update(member.user_id, room.id, "member.added")
             {:ok, member, :added}
 
@@ -1000,9 +1006,18 @@ defmodule Narada.Chat do
   end
 
   @doc """
+  The inbox row of one room for one member: `%{room:, membership:, visible_last_message:,
+  visible_unread_count:}`, the data `NaradaWeb.RoomJSON.room/1` renders. `room.members` must
+  be preloaded.
+  """
+  def room_row(%Room{} = room, %RoomMember{} = membership) do
+    [%{room: room, membership: membership}] |> attach_visible_activity() |> hd()
+  end
+
+  @doc """
   Adds `:visible_last_message` and `:visible_unread_count` to inbox rows
   (`%{room:, membership:}`) in two queries for any number of rooms, using the same visibility
-  rules as `room_visible_messages/3`. `inbox_json/1` uses them when present.
+  rules as `room_visible_messages/3`. `NaradaWeb.RoomJSON.room/1` renders the rows.
   """
   def attach_visible_activity([]), do: []
 
@@ -1328,7 +1343,7 @@ defmodule Narada.Chat do
                   "message.edited",
                   user_id,
                   updated,
-                  message_event_payload(updated)
+                  message_payload(updated)
                 )
 
               redact_earlier_events!(updated, ledger.sequence)
@@ -1563,7 +1578,7 @@ defmodule Narada.Chat do
     with {:ok, id} <- Ecto.UUID.cast(message_id),
          %Message{room_id: ^room_id, sequence: sequence} <- Repo.get(Message, id),
          {:ok, page} <- Ledger.history(room_id, user_id, around: sequence, limit: 21) do
-      {:ok, Enum.map(page.data, &message_json/1)}
+      {:ok, Repo.preload(page.data, [:reactions, :receipts])}
     else
       _ -> {:error, :invalid_around_message}
     end
@@ -1753,6 +1768,18 @@ defmodule Narada.Chat do
     end
   end
 
+  @doc """
+  The data of a read reply for the `receipt` `mark_read/3` returned: the room, the member's
+  current read position and the receipt. `NaradaWeb.RoomJSON.read_state/1` renders it.
+  """
+  def read_state(receipt, room_id, user_id) do
+    %{
+      room: Repo.get!(Room, room_id),
+      member: get_member(room_id, user_id),
+      receipt: receipt
+    }
+  end
+
   def mark_read(message_id, user_id, expected_room_id \\ nil) do
     with {:ok, message, _member} <- receipt_context(message_id, user_id, expected_room_id) do
       result =
@@ -1794,10 +1821,11 @@ defmodule Narada.Chat do
         broadcast(
           message.room_id,
           "receipt.read",
-          receipt
-          |> receipt_payload()
-          |> Map.put(:room_id, message.room_id)
-          |> Map.put(:through_sequence, cursor)
+          ReceiptJSON.watermark(%{
+            room_id: message.room_id,
+            user_id: user_id,
+            last_read_sequence: cursor
+          })
         )
 
         broadcast(message.room_id, "unread.updated", %{
@@ -1916,7 +1944,7 @@ defmodule Narada.Chat do
           type: "message.created",
           actor_id: sender_id,
           message_id: message.id,
-          payload: message_event_payload(message)
+          payload: message_payload(message)
         })
       end
     end)
@@ -2224,7 +2252,14 @@ defmodule Narada.Chat do
     |> tap(fn
       {:ok, receipt} when field == :delivered_at ->
         msg = Repo.get(Message, message_id)
-        if msg, do: broadcast(msg.room_id, "receipt.delivered", receipt_payload(receipt))
+
+        if msg,
+          do:
+            broadcast(
+              msg.room_id,
+              "receipt.delivered",
+              ReceiptJSON.receipt(receipt, msg.room_id)
+            )
 
       _ ->
         :ok
@@ -2331,28 +2366,6 @@ defmodule Narada.Chat do
 
   defp broadcast(room_id, event, payload) do
     PubSub.broadcast(Narada.PubSub, topic(room_id), {event, payload})
-  end
-
-  def message_json(%Message{} = m) do
-    %{
-      id: m.id,
-      room_id: m.room_id,
-      sender_id: m.sender_id,
-      body: m.body,
-      type: m.type,
-      custom: m.custom,
-      silent: m.silent,
-      client_message_id: m.client_message_id,
-      reply_to_id: m.reply_to_id,
-      edited_at: m.edited_at,
-      deleted_at: m.deleted_at,
-      sequence: m.sequence,
-      revision: m.revision,
-      last_event_sequence: m.last_event_sequence,
-      inserted_at: m.inserted_at,
-      reactions: reactions_json(m.reactions || []),
-      receipts: receipts_json(m.receipts || [])
-    }
   end
 
   defp finish_message_mutation({:ok, {message, replay?}}, room_id, inbox_reason) do
@@ -2476,41 +2489,27 @@ defmodule Narada.Chat do
   defp reaction_result(%{"present" => false}), do: :removed
   defp reaction_result(_result), do: :unchanged
 
-  defp message_event_payload(%Message{} = message) do
-    message
-    |> Map.put(:reactions, [])
-    |> Map.put(:receipts, [])
-    |> message_json()
-  end
-
-  defp reactions_json(reactions) do
-    Enum.map(reactions, fn r ->
-      %{user_id: r.user_id, emoji: r.emoji}
-    end)
-  end
-
-  defp receipts_json(receipts) do
-    receipts
-    |> Enum.flat_map(fn r ->
-      cond do
-        r.read_at ->
-          [%{user_id: r.user_id, status: "read", at: r.read_at}]
-
-        r.delivered_at ->
-          [%{user_id: r.user_id, status: "delivered", at: r.delivered_at}]
-
-        true ->
-          []
-      end
-    end)
-  end
-
-  defp receipt_payload(%Receipt{} = r) do
+  # The `payload` stored for `message.created` and `message.edited`: today's map with string
+  # keys, until `Narada.Ledger.EventType` builds the payloads.
+  defp message_payload(%Message{} = message) do
     %{
-      message_id: r.message_id,
-      user_id: r.user_id,
-      delivered_at: r.delivered_at,
-      read_at: r.read_at
+      "id" => message.id,
+      "room_id" => message.room_id,
+      "sender_id" => message.sender_id,
+      "body" => message.body,
+      "type" => message.type,
+      "custom" => message.custom,
+      "silent" => message.silent,
+      "client_message_id" => message.client_message_id,
+      "reply_to_id" => message.reply_to_id,
+      "edited_at" => message.edited_at,
+      "deleted_at" => message.deleted_at,
+      "sequence" => message.sequence,
+      "revision" => message.revision,
+      "last_event_sequence" => message.last_event_sequence,
+      "inserted_at" => message.inserted_at,
+      "reactions" => [],
+      "receipts" => []
     }
   end
 
@@ -2532,38 +2531,6 @@ defmodule Narada.Chat do
 
   defp maybe_preload(nil), do: nil
   defp maybe_preload(room), do: Repo.preload(room, :members)
-
-  def inbox_json(%{room: %Room{} = room, membership: %RoomMember{} = membership} = row) do
-    # Rows from list_inbox/list_archived/attach_visible_activity carry these already;
-    # single-room callers (broadcasts) look them up here.
-    latest_visible_message =
-      Map.get_lazy(row, :visible_last_message, fn -> visible_last_message(room.id, membership) end)
-
-    unread_count =
-      Map.get_lazy(row, :visible_unread_count, fn -> visible_unread_count(room.id, membership) end)
-
-    %{
-      id: room.id,
-      kind: room.kind,
-      external_key: room.external_key,
-      name: room.name,
-      last_message_at: latest_visible_message && latest_visible_message.inserted_at,
-      last_message_preview: latest_visible_message && message_preview(latest_visible_message),
-      last_message_sender_id: latest_visible_message && preview_sender_id(latest_visible_message),
-      unread_count: unread_count,
-      high_water_sequence:
-        (latest_visible_message && latest_visible_message.sequence) ||
-          membership.history_start_sequence - 1,
-      last_read_sequence: membership.last_read_sequence,
-      membership_generation: membership.generation,
-      history_start_sequence: membership.history_start_sequence,
-      notifications_muted: membership.notifications_muted,
-      archived: not is_nil(membership.archived_at),
-      hidden: not is_nil(membership.hidden_at),
-      members: Enum.map(room.members || [], &inbox_member_payload/1),
-      policy: Policy.effective(room, membership)
-    }
-  end
 
   defp room_visible_messages(room_id, user_id, membership) do
     query =
@@ -2590,14 +2557,6 @@ defmodule Narada.Chat do
         message.sender_id != ^membership.user_id and message.silent == false
     )
     |> Repo.aggregate(:count)
-  end
-
-  defp visible_last_message(room_id, membership) do
-    room_visible_messages(room_id, membership.user_id, membership)
-    |> order_by([message, _hide], desc: message.sequence)
-    |> limit(1)
-    |> select([message, _hide], message)
-    |> Repo.one()
   end
 
   defp visible_to_member?(%Message{} = message, %RoomMember{} = membership) do
@@ -2653,13 +2612,10 @@ defmodule Narada.Chat do
   defp broadcast_inbox_for_room(room_id, reason) do
     case get_room(room_id) do
       %Room{} = room ->
-        Enum.each(room.members, fn membership ->
-          broadcast_inbox(
-            membership.user_id,
-            inbox_json(%{room: room, membership: membership}),
-            reason
-          )
-        end)
+        room.members
+        |> Enum.map(&%{room: room, membership: &1})
+        |> attach_visible_activity()
+        |> Enum.each(&broadcast_inbox(&1.membership.user_id, &1, reason))
 
       nil ->
         :ok
@@ -2669,32 +2625,20 @@ defmodule Narada.Chat do
   defp broadcast_inbox_update(user_id, room_id, reason) do
     with %Room{} = room <- get_room(room_id),
          %RoomMember{} = membership <- get_member(room.id, user_id) do
-      broadcast_inbox(user_id, inbox_json(%{room: room, membership: membership}), reason)
+      broadcast_inbox(user_id, room_row(room, membership), reason)
     else
       _ -> :ok
     end
   end
 
-  defp broadcast_inbox(user_id, payload, reason) do
+  # Until `NaradaWeb.Realtime` takes over the emission, the fan-out renders the room object
+  # itself and adds the reason.
+  defp broadcast_inbox(user_id, row, reason) do
     PubSub.broadcast(
       Narada.PubSub,
       inbox_topic(user_id),
-      {"inbox.updated", Map.put(payload, :reason, reason)}
+      {"inbox.updated", row |> RoomJSON.room() |> Map.put(:reason, reason)}
     )
-  end
-
-  defp inbox_member_payload(%RoomMember{} = member) do
-    %{
-      user_id: member.user_id,
-      role: member.role,
-      display_name: member.display_name,
-      avatar_url: member.avatar_url,
-      generation: member.generation,
-      joined_sequence: member.joined_sequence,
-      left_sequence: member.left_sequence,
-      history_start_sequence: member.history_start_sequence,
-      last_read_sequence: member.last_read_sequence
-    }
   end
 
   defp validate_member_count(attrs, members) do

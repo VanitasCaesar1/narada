@@ -2,8 +2,6 @@ defmodule NaradaWeb.Admin.MemberController do
   use NaradaWeb, :controller
 
   alias Narada.{Accounts, Chat}
-  alias NaradaWeb.Admin.Payload
-
   action_fallback NaradaWeb.FallbackController
 
   def put(conn, %{"room_id" => room_id, "subject" => subject} = params) do
@@ -14,7 +12,8 @@ defmodule NaradaWeb.Admin.MemberController do
            Chat.put_member(room, input |> Map.delete(:subject) |> Map.put(:user_id, user.id)) do
       conn
       |> put_status(if status == :added, do: 201, else: 200)
-      |> json(%{data: Payload.member(member, user)})
+      |> put_view(json: NaradaWeb.MemberJSON)
+      |> render(:admin, member: member, subject: user.subject)
     end
   end
 

@@ -69,6 +69,8 @@ defmodule NaradaWeb.Admin.TokenControllerTest do
     assert claims["name"] == "Alice"
     assert {:ok, dt, 0} = DateTime.from_iso8601(expires_at)
     assert DateTime.to_unix(dt) == claims["exp"]
+    assert_wire_timestamps(%{"expires_at" => expires_at})
+    assert expires_at =~ ~r/\.\d{6}Z\z/
 
     inbox =
       build_conn()

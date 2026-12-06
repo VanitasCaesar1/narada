@@ -2,7 +2,7 @@ defmodule NaradaWeb.RoomChannel do
   use NaradaWeb, :channel
   alias Narada.Chat
   alias Narada.Ledger
-  alias NaradaWeb.ErrorJSON
+  alias NaradaWeb.{ErrorJSON, MessageJSON, RoomJSON}
   alias NaradaWeb.Presence
 
   @client_events ~w(message:send typing receipt:delivered receipt:read message:edit message:delete message:hide reaction:toggle reaction:set)
@@ -18,7 +18,7 @@ defmodule NaradaWeb.RoomChannel do
          {:ok, metadata} <- Ledger.join_metadata(room_id, user_id) do
       :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(room_id))
       send(self(), :after_join)
-      {:ok, metadata, assign(socket, :room_id, room_id)}
+      {:ok, RoomJSON.join_reply(metadata), assign(socket, :room_id, room_id)}
     else
       {:error, reason} -> {:error, ErrorJSON.from_reason(reason)}
     end
@@ -77,7 +77,7 @@ defmodule NaradaWeb.RoomChannel do
       socket =
         if Map.get(socket.assigns, :typing, false), do: set_typing(socket, false), else: socket
 
-      {:reply, {:ok, Chat.message_json(msg)}, socket}
+      {:reply, {:ok, MessageJSON.message(msg)}, socket}
     else
       {:error, reason} -> error_reply(reason, socket)
     end
@@ -87,13 +87,13 @@ defmodule NaradaWeb.RoomChannel do
     cond do
       # Same state again: clients resend "true" every few seconds; nothing new to tell anyone.
       Map.get(socket.assigns, :typing, false) == typing and typing == false ->
-        {:reply, :ok, socket}
+        {:reply, {:ok, %{}}, socket}
 
       Narada.RateLimit.check(socket.assigns.user_id, :typing) != :ok ->
-        {:reply, :ok, socket}
+        {:reply, {:ok, %{}}, socket}
 
       true ->
-        {:reply, :ok, set_typing(socket, typing)}
+        {:reply, {:ok, %{}}, set_typing(socket, typing)}
     end
   end
 
@@ -109,7 +109,7 @@ defmodule NaradaWeb.RoomChannel do
               Chat.message_sequence(message_id)
             )
 
-          {:reply, :ok, socket}
+          {:reply, {:ok, %{}}, socket}
 
         {:error, reason} ->
           error_reply(reason, socket)
@@ -122,8 +122,12 @@ defmodule NaradaWeb.RoomChannel do
   def handle_in("receipt:read", payload, socket) when is_map(payload) do
     with {:ok, message_id} <- message_id(payload) do
       case Chat.mark_read(message_id, socket.assigns.user_id, socket.assigns.room_id) do
-        {:ok, _} -> {:reply, :ok, socket}
-        {:error, reason} -> error_reply(reason, socket)
+        {:ok, receipt} ->
+          state = Chat.read_state(receipt, socket.assigns.room_id, socket.assigns.user_id)
+          {:reply, {:ok, RoomJSON.read_state(state)}, socket}
+
+        {:error, reason} ->
+          error_reply(reason, socket)
       end
     else
       {:error, reason} -> error_reply(reason, socket)
@@ -153,7 +157,7 @@ defmodule NaradaWeb.RoomChannel do
         end
 
       case result do
-        {:ok, msg} -> {:reply, {:ok, Chat.message_json(msg)}, socket}
+        {:ok, msg} -> {:reply, {:ok, MessageJSON.message(msg)}, socket}
         {:error, reason} -> error_reply(reason, socket)
       end
     else
@@ -183,7 +187,7 @@ defmodule NaradaWeb.RoomChannel do
         end
 
       case result do
-        {:ok, _} -> {:reply, :ok, socket}
+        {:ok, msg} -> {:reply, {:ok, MessageJSON.message(msg)}, socket}
         {:error, reason} -> error_reply(reason, socket)
       end
     else
@@ -194,7 +198,7 @@ defmodule NaradaWeb.RoomChannel do
   def handle_in("message:hide", payload, socket) when is_map(payload) do
     with {:ok, message_id} <- message_id(payload) do
       case Chat.hide_message(message_id, socket.assigns.user_id, socket.assigns.room_id) do
-        {:ok, _} -> {:reply, :ok, socket}
+        {:ok, _} -> {:reply, {:ok, %{}}, socket}
         {:error, reason} -> error_reply(reason, socket)
       end
     else
@@ -234,8 +238,11 @@ defmodule NaradaWeb.RoomChannel do
              socket.assigns.room_id,
              operation_id
            ) do
-        {:ok, state} -> {:reply, {:ok, %{state: state, present: present}}, socket}
-        {:error, reason} -> error_reply(reason, socket)
+        {:ok, state} ->
+          {:reply, {:ok, MessageJSON.reaction_state(state, present)}, socket}
+
+        {:error, reason} ->
+          error_reply(reason, socket)
       end
     else
       {:error, reason} -> error_reply(reason, socket)

@@ -1,0 +1,446 @@
+openapi: 3.1.0
+info:
+  title: Narada client API
+  version: 0.1.0
+  description: |
+    The `/api/v1` client API. This file holds the wire shapes shared by HTTP bodies, channel
+    replies and events as named schemas; the operations are added to `paths` in a later change.
+    Every documented field is always present, and a field without a value is `null`.
+    Timestamps are RFC 3339 UTC with six fractional digits and a trailing `Z`.
+paths: {}
+components:
+  schemas:
+    Error:
+      type: object
+      description: "The error object of every failed HTTP request (wrapped as `{error: <Error>}`) and channel reply. `code` is open: handle an unknown code by `status`."
+      required: [code, message, status, details]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        status:
+          type: integer
+          format: int64
+        details:
+          $ref: '#/components/schemas/ErrorDetails'
+    ErrorDetails:
+      type: object
+      description: "Optional diagnostic and recovery values. Every key is optional, and unknown keys must be ignored."
+      properties:
+        reason:
+          type: string
+          description: "A diagnostic. Do not branch on it."
+        fields:
+          type: array
+          items:
+            type: object
+            required: [field, code, message, limit]
+            properties:
+              field: {type: string}
+              code: {type: string}
+              message: {type: string}
+              limit: {type: [integer, "null"], format: int64}
+        current_revision: {type: integer, format: int64}
+        floor_sequence: {type: integer, format: int64}
+        high_water_sequence: {type: integer, format: int64}
+        max_members: {type: integer, format: int64}
+        max_bytes: {type: integer, format: int64}
+        retry_after: {type: integer, format: int64}
+        intent: {type: string}
+        intent_version: {type: integer, format: int64}
+    Receipt:
+      type: object
+      description: "One member's delivery and read time for one message."
+      required: [room_id, message_id, user_id, delivered_at, read_at]
+      properties:
+        room_id:
+          type: string
+          format: uuid
+        message_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        delivered_at:
+          type: [string, "null"]
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+        read_at:
+          type: [string, "null"]
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+    Watermark:
+      type: object
+      description: "A member's read position in a room."
+      required: [room_id, user_id, last_read_sequence]
+      properties:
+        room_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        last_read_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+    Message:
+      type: object
+      description: "A message with its reaction and receipt aggregates."
+      required: [id, room_id, sender_id, body, type, custom, silent, client_message_id, reply_to_id, edited_at, deleted_at, sequence, revision, last_event_sequence, created_at, reactions, receipts]
+      properties:
+        id:
+          type: string
+          format: uuid
+        room_id:
+          type: string
+          format: uuid
+        sender_id:
+          type: string
+          format: uuid
+        body:
+          type: [string, "null"]
+        type:
+          anyOf:
+            - enum: [text, system, custom, attachment, image, file, audio]
+            - type: string
+        custom:
+          type: object
+        silent:
+          type: boolean
+        client_message_id:
+          type: [string, "null"]
+          format: uuid
+        reply_to_id:
+          type: [string, "null"]
+          format: uuid
+        edited_at:
+          type: [string, "null"]
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+        deleted_at:
+          type: [string, "null"]
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        last_event_sequence:
+          type: [integer, "null"]
+          format: int64
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+        reactions:
+          type: array
+          items:
+            type: object
+            required: [user_id, emoji]
+            properties:
+              user_id: {type: string, format: uuid}
+              emoji: {type: string}
+        receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Receipt'
+    Member:
+      type: object
+      description: "A room member. Other members' read positions come from `read_watermarks` and `receipt.read`."
+      required: [user_id, role, display_name, avatar_url, generation, joined_sequence, left_sequence, history_start_sequence]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        role:
+          anyOf:
+            - enum: [admin, member]
+            - type: string
+        display_name:
+          type: [string, "null"]
+        avatar_url:
+          type: [string, "null"]
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        joined_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        left_sequence:
+          type: [integer, "null"]
+          format: int64
+          minimum: 0
+        history_start_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+    Policy:
+      type: object
+      description: "What the caller may do in a room. A permission is `true`, `false` or a window in seconds."
+      required: [permissions, frozen, send_until, send_blocked]
+      properties:
+        permissions:
+          type: object
+          description: "Keyed by action. Unknown keys must be ignored."
+          additionalProperties:
+            type: [boolean, integer]
+        frozen: {type: boolean}
+        send_until: {type: [string, "null"], format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'}
+        send_blocked: {type: boolean}
+    Room:
+      type: object
+      description: "The room object of `/inbox`, `/sync`, `GET /rooms/{room_id}` and `inbox.updated`."
+      required: [id, kind, external_key, name, last_message_at, last_message_preview, last_message_sender_id, unread_count, high_water_sequence, last_read_sequence, membership_generation, history_start_sequence, notifications_muted, archived, hidden, members, policy]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          anyOf:
+            - enum: [direct, group]
+            - type: string
+        external_key:
+          type: [string, "null"]
+        name:
+          type: [string, "null"]
+        last_message_at:
+          type: [string, "null"]
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+        last_message_preview:
+          type: [string, "null"]
+        last_message_sender_id:
+          type: [string, "null"]
+          format: uuid
+        unread_count:
+          type: integer
+          format: int64
+          minimum: 0
+        high_water_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        last_read_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        membership_generation:
+          type: integer
+          format: int64
+          minimum: 1
+        history_start_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        notifications_muted:
+          type: boolean
+        archived:
+          type: boolean
+        hidden:
+          type: boolean
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/Member'
+        policy:
+          $ref: '#/components/schemas/Policy'
+    ReadState:
+      type: object
+      description: "The result of marking a message read."
+      required: [room_id, message_id, read, read_at, unread_count, last_read_sequence, high_water_sequence]
+      properties:
+        room_id:
+          type: string
+          format: uuid
+        message_id:
+          type: string
+          format: uuid
+        read:
+          type: boolean
+        read_at:
+          type: [string, "null"]
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+        unread_count:
+          type: integer
+          format: int64
+          minimum: 0
+        last_read_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        high_water_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+    Device:
+      type: object
+      description: "A registered device."
+      required: [id, installation_id, platform, metadata, active, revoked_at, last_seen_at, last_applied_sync_sequence, delivered_room_sequences]
+      properties:
+        id:
+          type: string
+          format: uuid
+        installation_id:
+          type: string
+        platform:
+          type: string
+        metadata:
+          type: object
+        active:
+          type: boolean
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+        last_seen_at:
+          type: [string, "null"]
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+        last_applied_sync_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        delivered_room_sequences:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+    Attachment:
+      type: object
+      description: "An attachment of a message."
+      required: [id, message_id, filename, content_type, size_bytes, checksum_sha256, retention_policy]
+      properties:
+        id:
+          type: string
+          format: uuid
+        message_id:
+          type: [string, "null"]
+          format: uuid
+        filename:
+          type: string
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+        checksum_sha256:
+          type: string
+        retention_policy:
+          type: string
+    Report:
+      type: object
+      description: "A moderation report as the reporter sees it."
+      required: [id, message_id, room_id, reporter_id, reported_user_id, reason, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        message_id:
+          type: string
+          format: uuid
+        room_id:
+          type: string
+          format: uuid
+        reporter_id:
+          type: string
+          format: uuid
+        reported_user_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+    RoomJoinReply:
+      type: object
+      description: "The reply to joining `room:<room_id>`."
+      required: [protocol_version, room_id, kind, policy, high_water_sequence, event_floor_sequence, joined_sequence, membership_generation, history_start_sequence, last_read_sequence, read_watermarks, unread_count]
+      properties:
+        protocol_version:
+          const: 1
+        room_id:
+          type: string
+          format: uuid
+        kind:
+          anyOf:
+            - enum: [direct, group]
+            - type: string
+        policy:
+          $ref: '#/components/schemas/Policy'
+        high_water_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        event_floor_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        joined_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        membership_generation:
+          type: integer
+          format: int64
+          minimum: 1
+        history_start_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        last_read_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        read_watermarks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Watermark'
+        unread_count:
+          type: integer
+          format: int64
+          minimum: 0
+    RoomEvent:
+      type: object
+      description: "The envelope of a ledger event, in `/events` pages and live `room.event` pushes. The payload variants are added with the event types."
+      required: [id, room_id, sequence, type, actor_id, message_id, payload, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        room_id:
+          type: string
+          format: uuid
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        type:
+          anyOf:
+            - enum: [message.created, message.edited, message.deleted, reaction.added, reaction.removed, attachment.attached, attachment.deleted, membership.joined, membership.updated, membership.profile_updated, membership.left, room.updated]
+            - type: string
+        actor_id:
+          type: [string, "null"]
+          format: uuid
+        message_id:
+          type: [string, "null"]
+          format: uuid
+        payload:
+          type: object
+        created_at:
+          type: string
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'

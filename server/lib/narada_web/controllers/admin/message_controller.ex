@@ -14,7 +14,8 @@ defmodule NaradaWeb.Admin.MessageController do
          {:ok, message, status} <- Chat.send_server_message(room, sender_id, attrs) do
       conn
       |> put_status(if status == :created, do: 201, else: 200)
-      |> json(%{data: Chat.message_json(message)})
+      |> put_view(json: NaradaWeb.MessageJSON)
+      |> render(:show, message: message)
     end
   end
 

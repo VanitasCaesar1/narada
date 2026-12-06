@@ -20,7 +20,7 @@ defmodule NaradaWeb.NonUuidSubjectTest do
         "installation_id" => Ecto.UUID.generate(),
         "platform" => "web"
       })
-      |> json_response(201)
+      |> json_response(200)
 
     %{"data" => %{"ticket" => ticket, "user_id" => user_id, "subject" => ^subject}} =
       authed.()

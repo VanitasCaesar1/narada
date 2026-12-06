@@ -2,6 +2,7 @@ defmodule NaradaWeb.AttachmentController do
   use NaradaWeb, :controller
 
   alias Narada.Attachments
+  alias NaradaWeb.AttachmentJSON
 
   action_fallback NaradaWeb.FallbackController
 
@@ -10,7 +11,10 @@ defmodule NaradaWeb.AttachmentController do
   def allocate(conn, %{"id" => room_id, "files" => files}) do
     case Attachments.allocate(room_id, conn.assigns.current_user_id, files) do
       {:ok, sessions} ->
-        conn |> put_status(:created) |> json(%{data: Enum.map(sessions, &allocation_json/1)})
+        conn
+        |> put_status(:created)
+        |> put_view(json: AttachmentJSON)
+        |> render(:allocate, allocations: sessions)
 
       {:error, _reason} = error ->
         error
@@ -21,8 +25,11 @@ defmodule NaradaWeb.AttachmentController do
 
   def complete(conn, %{"id" => id}) do
     case Attachments.complete(id, conn.assigns.current_user_id) do
-      {:ok, session} -> json(conn, %{data: %{id: session.id, state: session.state}})
-      {:error, _reason} = error -> error
+      {:ok, session} ->
+        conn |> put_view(json: AttachmentJSON) |> render(:complete, session: session)
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
@@ -36,7 +43,8 @@ defmodule NaradaWeb.AttachmentController do
       {:ok, attachments} ->
         conn
         |> put_status(:created)
-        |> json(%{data: Enum.map(attachments, &attachment_json/1)})
+        |> put_view(json: AttachmentJSON)
+        |> render(:index, attachments: attachments)
 
       {:error, _reason} = error ->
         error
@@ -45,37 +53,27 @@ defmodule NaradaWeb.AttachmentController do
 
   def download(conn, %{"id" => attachment_id}) do
     case Attachments.authorize_download(attachment_id, conn.assigns.current_user_id) do
-      {:ok, download} -> json(conn, %{data: download})
-      {:error, _reason} = error -> error
-    end
-  end
-
-  def delete(conn, %{"id" => attachment_id}) do
-    case Attachments.delete_attachment(attachment_id, conn.assigns.current_user_id) do
-      {:ok, %{deletion_state: "deletion_pending"} = result} ->
-        conn |> put_status(:accepted) |> json(%{data: result})
-
-      {:ok, result} ->
-        json(conn, %{data: result})
+      {:ok, download} ->
+        conn |> put_view(json: AttachmentJSON) |> render(:link, download: download)
 
       {:error, _reason} = error ->
         error
     end
   end
 
-  defp allocation_json(allocation) do
-    Map.take(allocation, [:id, :expires_at, :upload])
-  end
+  def delete(conn, %{"id" => attachment_id}) do
+    case Attachments.delete_attachment(attachment_id, conn.assigns.current_user_id) do
+      {:ok, %{deletion_state: "deletion_pending"} = result} ->
+        conn
+        |> put_status(:accepted)
+        |> put_view(json: AttachmentJSON)
+        |> render(:deleted, result: result)
 
-  defp attachment_json(attachment) do
-    %{
-      id: attachment.id,
-      message_id: attachment.message_id,
-      filename: attachment.filename,
-      content_type: attachment.content_type,
-      size_bytes: attachment.size_bytes,
-      checksum_sha256: attachment.checksum_sha256,
-      retention_policy: attachment.retention_policy
-    }
+      {:ok, result} ->
+        conn |> put_view(json: AttachmentJSON) |> render(:deleted, result: result)
+
+      {:error, _reason} = error ->
+        error
+    end
   end
 end

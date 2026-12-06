@@ -237,7 +237,6 @@ defmodule Narada.Sync do
     )
     |> Repo.all()
     |> Narada.Chat.attach_visible_activity()
-    |> Enum.map(&Narada.Chat.inbox_json/1)
   end
 
   defp encode_cursor(user_id, sequence) do

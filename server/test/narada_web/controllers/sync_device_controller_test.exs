@@ -76,9 +76,9 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
         "installation_id" => installation_id,
         "platform" => "ios"
       })
-      |> json_response(201)
+      |> assert_response(200, "Device")
 
-    assert registered["data"]["active"]
+    assert registered["active"]
 
     checkpointed =
       context.conn
@@ -123,7 +123,7 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
     end
 
     assert register.(context.conn, installation_id, %{"push_token" => "tok-1"})
-           |> json_response(201)
+           |> json_response(200)
 
     assert context.conn
            |> recycle()
@@ -150,7 +150,7 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
     fresh = Ecto.UUID.generate()
 
     assert %{"data" => %{"active" => true}} =
-             register.(context.conn, fresh, %{"push_token" => "tok-3"}) |> json_response(201)
+             register.(context.conn, fresh, %{"push_token" => "tok-3"}) |> json_response(200)
   end
 
   test "platform accepts any short lowercase token", context do
@@ -164,7 +164,7 @@ defmodule NaradaWeb.SyncDeviceControllerTest do
                  "installation_id" => Ecto.UUID.generate(),
                  "platform" => platform
                })
-               |> json_response(201)
+               |> json_response(200)
     end
   end
 

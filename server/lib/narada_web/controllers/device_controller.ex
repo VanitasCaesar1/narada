@@ -2,18 +2,21 @@ defmodule NaradaWeb.DeviceController do
   use NaradaWeb, :controller
 
   alias Narada.Devices
+  alias NaradaWeb.DeviceJSON
 
   action_fallback NaradaWeb.FallbackController
 
   def register(conn, params) do
     case Devices.register(conn.assigns.current_user_id, params) do
-      {:ok, device} -> conn |> put_status(:created) |> json(%{data: device_json(device)})
+      {:ok, device} -> conn |> put_view(json: DeviceJSON) |> render(:show, device: device)
       {:error, _reason} = error -> error
     end
   end
 
   def index(conn, _params) do
-    json(conn, %{data: Enum.map(Devices.list(conn.assigns.current_user_id), &device_json/1)})
+    conn
+    |> put_view(json: DeviceJSON)
+    |> render(:index, devices: Devices.list(conn.assigns.current_user_id))
   end
 
   def revoke(conn, %{"installation_id" => installation_id}) do
@@ -31,24 +34,10 @@ defmodule NaradaWeb.DeviceController do
 
   def checkpoint(conn, %{"installation_id" => installation_id} = params) do
     case Devices.checkpoint(conn.assigns.current_user_id, installation_id, params) do
-      {:ok, device} -> json(conn, %{data: device_json(device)})
+      {:ok, device} -> conn |> put_view(json: DeviceJSON) |> render(:show, device: device)
       {:error, _reason} = error -> error
     end
   end
 
   def checkpoint(_conn, _params), do: {:error, :invalid_installation_id}
-
-  defp device_json(device) do
-    %{
-      id: device.id,
-      installation_id: device.installation_id,
-      platform: device.platform,
-      metadata: device.metadata,
-      active: is_nil(device.revoked_at),
-      revoked_at: device.revoked_at,
-      last_seen_at: device.last_seen_at,
-      last_applied_sync_sequence: device.last_applied_sync_sequence,
-      delivered_room_sequences: device.delivered_room_sequences
-    }
-  end
 end

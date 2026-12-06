@@ -31,6 +31,7 @@ defmodule NaradaWeb.AttachmentControllerTest do
       |> Map.fetch!("data")
 
     assert Map.keys(allocation) |> Enum.sort() == ["expires_at", "id", "upload"]
+    assert_wire_timestamps(allocation)
 
     assert %{"method" => "PUT", "url" => url, "headers" => headers, "expires_at" => _} =
              allocation["upload"]
@@ -60,8 +61,12 @@ defmodule NaradaWeb.AttachmentControllerTest do
       |> json_response(201)
       |> Map.fetch!("data")
 
+    assert_schema(attachment, "Attachment")
+
     %{"data" => download} =
       conn |> get(~p"/api/v1/attachments/#{attachment["id"]}/download") |> json_response(200)
+
+    assert_wire_timestamps(download)
 
     assert Map.keys(download) |> Enum.sort() ==
              ["content_type", "expires_at", "filename", "size_bytes", "url"]

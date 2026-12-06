@@ -93,6 +93,10 @@ defmodule Narada.Ledger do
 
   def dispatch(room_id), do: Narada.Ledger.EventDispatcher.dispatch(room_id)
 
+  @doc """
+  The data of a room join reply: the room, the caller's membership and every active member
+  (`read_watermarks`, ordered by user id). `NaradaWeb.RoomJSON.join_reply/1` renders it.
+  """
   def join_metadata(room_id, user_id) do
     with %Room{} = room <- Repo.get(Room, room_id) || {:error, :room_not_found},
          %RoomMember{} = member <-
@@ -100,26 +104,11 @@ defmodule Narada.Ledger do
       read_watermarks =
         from(room_member in RoomMember,
           where: room_member.room_id == ^room_id and is_nil(room_member.left_sequence),
-          select: {room_member.user_id, room_member.last_read_sequence}
+          order_by: [asc: room_member.user_id]
         )
         |> Repo.all()
-        |> Map.new()
 
-      {:ok,
-       %{
-         protocol_version: 1,
-         room_id: room.id,
-         kind: room.kind,
-         policy: Narada.Policy.effective(room, member),
-         high_water_sequence: room.high_water_sequence,
-         event_floor_sequence: room.event_floor_sequence,
-         joined_sequence: member.joined_sequence,
-         membership_generation: member.generation,
-         history_start_sequence: member.history_start_sequence,
-         last_read_sequence: member.last_read_sequence,
-         read_watermarks: read_watermarks,
-         unread_count: member.unread_count
-       }}
+      {:ok, %{room: room, member: member, read_watermarks: read_watermarks}}
     end
   end
 
@@ -188,7 +177,7 @@ defmodule Narada.Ledger do
 
       {:ok,
        %{
-         data: Enum.map(events, &event_json/1),
+         data: events,
          has_more: has_more,
          next_after_sequence:
            if(events == [], do: after_sequence, else: List.last(events).sequence),
@@ -200,19 +189,6 @@ defmodule Narada.Ledger do
   end
 
   def replay(_room_id, _user_id, _after_sequence, _opts), do: {:error, :invalid_cursor}
-
-  def event_json(%RoomEvent{} = event) do
-    %{
-      id: event.id,
-      room_id: event.room_id,
-      sequence: event.sequence,
-      type: event.type,
-      actor_id: event.actor_id,
-      message_id: event.message_id,
-      payload: event.payload,
-      inserted_at: event.inserted_at
-    }
-  end
 
   defp cast_operation_id(nil), do: {:ok, nil}
   defp cast_operation_id(operation_id), do: Ecto.UUID.cast(operation_id)

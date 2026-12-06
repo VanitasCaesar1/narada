@@ -16,7 +16,7 @@ defmodule NaradaWeb.SocketTicketController do
       |> json(%{
         data: %{
           ticket: ticket,
-          expires_at: expires_at,
+          expires_at: Narada.Timestamp.encode(expires_at),
           device_id: device_id,
           socket_url: URI.merge(NaradaWeb.Endpoint.url(), "/socket") |> to_string(),
           user_id: user_id,
