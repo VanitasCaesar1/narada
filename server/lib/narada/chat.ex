@@ -121,6 +121,7 @@ defmodule Narada.Chat do
         {:ok, user} ->
           attrs = %{
             user_id: user.id,
+            subject: user.subject,
             role: Map.get(member, :role, "member"),
             send_blocked: Map.get(member, :send_blocked, false),
             display_name: Map.get(member, :display_name, user.display_name),
@@ -197,11 +198,9 @@ defmodule Narada.Chat do
   defp plan_members(%Room{kind: "direct"} = room, members) do
     current =
       from(member in RoomMember,
-        join: user in Narada.Accounts.User,
-        on: user.id == member.user_id,
         where: member.room_id == ^room.id,
         distinct: true,
-        select: user.subject
+        select: member.subject
       )
       |> Repo.all()
       |> Enum.sort()
@@ -663,27 +662,33 @@ defmodule Narada.Chat do
         role_error(room)
 
       true ->
-        user = Accounts.get_user(user_id)
-
-        member_attrs = %{
-          user_id: user_id,
-          role: role,
-          send_blocked: fetch_attr(attrs, :send_blocked, false),
-          display_name: profile_value(attrs, :display_name, user && user.display_name),
-          avatar_url: profile_value(attrs, :avatar_url, user && user.avatar_url)
-        }
-
-        case add_membership_epoch(room, member_attrs, actor_id: Accounts.system_user_id()) do
-          {:ok, member} ->
-            broadcast_inbox_update(member.user_id, room.id, "membership.joined")
-            {:ok, member, :added}
-
-          {:error, :already_member} ->
-            put_member(room, attrs)
-
-          {:error, _} = error ->
-            error
+        case Accounts.get_user(user_id) do
+          nil -> {:error, :user_not_found}
+          user -> insert_new_member(room, user, attrs, role)
         end
+    end
+  end
+
+  defp insert_new_member(room, user, attrs, role) do
+    member_attrs = %{
+      user_id: user.id,
+      subject: user.subject,
+      role: role,
+      send_blocked: fetch_attr(attrs, :send_blocked, false),
+      display_name: profile_value(attrs, :display_name, user.display_name),
+      avatar_url: profile_value(attrs, :avatar_url, user.avatar_url)
+    }
+
+    case add_membership_epoch(room, member_attrs, actor_id: Accounts.system_user_id()) do
+      {:ok, member} ->
+        broadcast_inbox_update(member.user_id, room.id, "membership.joined")
+        {:ok, member, :added}
+
+      {:error, :already_member} ->
+        put_member(room, attrs)
+
+      {:error, _} = error ->
+        error
     end
   end
 

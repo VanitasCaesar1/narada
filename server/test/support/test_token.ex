@@ -1,5 +1,6 @@
 defmodule Narada.TestToken do
   @moduledoc false
+  @doc "Signs a token for the fixture user `user_id`, with the user's subject as `sub`."
   def sign(user_id, extra \\ %{}) do
     Narada.Fixtures.ensure_user!(user_id)
     config = Application.get_env(:narada, Narada.Auth)
@@ -8,7 +9,7 @@ defmodule Narada.TestToken do
     claims =
       Map.merge(
         %{
-          "sub" => user_id,
+          "sub" => Narada.Fixtures.subject_for(user_id),
           "iss" => hs256[:issuer],
           "aud" => [List.first(config[:audiences])],
           "exp" => Joken.current_time() + 3_600

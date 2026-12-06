@@ -8,6 +8,7 @@ defmodule NaradaWeb.MemberJSON do
 
   @type t :: %{
           user_id: String.t(),
+          subject: String.t(),
           role: String.t(),
           display_name: String.t() | nil,
           avatar_url: String.t() | nil,
@@ -34,6 +35,7 @@ defmodule NaradaWeb.MemberJSON do
   def member(%RoomMember{} = member) do
     %{
       user_id: member.user_id,
+      subject: member.subject,
       role: member.role,
       display_name: member.display_name,
       avatar_url: member.avatar_url,
@@ -44,14 +46,14 @@ defmodule NaradaWeb.MemberJSON do
     }
   end
 
-  @doc "The member with the host's `subject` and `send_blocked`, for `/admin/v1`."
-  @spec admin_member(%RoomMember{}, String.t()) :: admin()
-  def admin_member(%RoomMember{} = member, subject) when is_binary(subject) do
+  @doc "The member with `send_blocked`, for `/admin/v1`."
+  @spec admin_member(%RoomMember{}) :: admin()
+  def admin_member(%RoomMember{} = member) do
     member
     |> member()
-    |> Map.merge(%{subject: subject, send_blocked: member.send_blocked})
+    |> Map.put(:send_blocked, member.send_blocked)
   end
 
   # `render/3` entry point for the admin API.
-  def admin(%{member: member, subject: subject}), do: %{data: admin_member(member, subject)}
+  def admin(%{member: member}), do: %{data: admin_member(member)}
 end

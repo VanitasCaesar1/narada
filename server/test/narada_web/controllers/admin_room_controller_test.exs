@@ -63,7 +63,7 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
 
     root = Enum.find(created["members"], &(&1["subject"] == "root"))
     assert %{"display_name" => "Root", "avatar_url" => nil, "send_blocked" => false} = root
-    Enum.each(created["members"], &assert_schema(&1, "Member"))
+    Enum.each(created["members"], &assert_schema(&1, "AdminMember"))
 
     # `created_at` replaces `inserted_at`, and every timestamp has six fractional digits.
     assert created["created_at"] =~ ~r/\.\d{6}Z\z/

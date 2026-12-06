@@ -36,6 +36,7 @@ defmodule Narada.Repo.Migrations.CreateRoomsAndMembers do
       add :room_id, references(:rooms, type: :binary_id, on_delete: :delete_all), null: false
       add :user_id, :binary_id, null: false
       add :role, :string, null: false, default: "member"
+      add :subject, :text, null: false
       add :display_name, :text
       add :avatar_url, :text
       add :unread_count, :integer, null: false, default: 0

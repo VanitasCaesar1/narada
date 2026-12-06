@@ -48,7 +48,7 @@ defmodule NaradaWeb.SocketTicketControllerTest do
     # NARADA_PUBLIC_URL drives in prod), never from the request host.
     assert device_id == context.device.id
     assert user_id == context.user_id
-    assert subject == context.user_id
+    assert subject == "sub-" <> context.user_id
     assert socket_url == "https://chat.narada.test/socket"
     refute socket_url =~ "attacker.example"
     assert {:ok, claims} = SocketTicket.verify(ticket)

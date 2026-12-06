@@ -13,7 +13,7 @@ defmodule NaradaWeb.Admin.MemberController do
       conn
       |> put_status(if status == :added, do: 201, else: 200)
       |> put_view(json: NaradaWeb.MemberJSON)
-      |> render(:admin, member: member, subject: user.subject)
+      |> render(:admin, member: member)
     end
   end
 

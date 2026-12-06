@@ -48,6 +48,23 @@ defmodule Narada.ChatTest do
     end
   end
 
+  test "adding a member whose user row does not exist is user_not_found", %{u1: u1, u2: u2} do
+    room = group_room_fixture(u1, [u2])
+
+    assert {:error, :user_not_found} =
+             Chat.ensure_member(room, %{user_id: Ecto.UUID.generate(), role: "member"})
+  end
+
+  test "a member carries the subject of its user", %{u1: u1, u2: u2} do
+    room = group_room_fixture(u1, [u2])
+    assert %{subject: subject} = Chat.get_member(room.id, u1)
+    assert subject == subject_for(u1)
+
+    joiner = user_id_fixture()
+    {:ok, member} = Chat.ensure_member(room, %{user_id: joiner})
+    assert member.subject == subject_for(joiner)
+  end
+
   test "rejects 101st group member", %{u1: u1, u2: u2} do
     members =
       [%{user_id: u1, role: "admin"}, %{user_id: u2, role: "member"}] ++
@@ -56,7 +73,7 @@ defmodule Narada.ChatTest do
     room = room_fixture(%{kind: "group"}, members)
 
     assert {:error, {:member_limit, 100}} =
-             Chat.ensure_member(room, %{user_id: Ecto.UUID.generate(), role: "member"})
+             Chat.ensure_member(room, %{user_id: user_id_fixture(), role: "member"})
   end
 
   test "non-member cannot list", %{room: room} do
@@ -133,7 +150,7 @@ defmodule Narada.ChatTest do
         %{name: "G"}
       )
 
-    third = Ecto.UUID.generate()
+    third = user_id_fixture()
     assert {:ok, _} = Chat.ensure_member(group, %{user_id: third, role: "member"})
     :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(group.id))
 
@@ -174,7 +191,7 @@ defmodule Narada.ChatTest do
         %{name: "G"}
       )
 
-    outsider = Ecto.UUID.generate()
+    outsider = user_id_fixture()
     assert {:ok, _} = Chat.ensure_member(group, %{user_id: outsider, role: "member"})
     assert {:ok, _} = Chat.remove_member(group.id, u1, outsider)
     refute Chat.member?(group.id, outsider)
@@ -187,7 +204,7 @@ defmodule Narada.ChatTest do
     u2: other_id
   } do
     room = group_room_fixture(admin_id, [other_id])
-    member_id = Ecto.UUID.generate()
+    member_id = user_id_fixture()
     assert {:ok, _} = Chat.ensure_member(room, %{user_id: member_id, role: "member"})
     :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(room.id))
 
@@ -226,7 +243,7 @@ defmodule Narada.ChatTest do
 
   test "non-group membership cannot be mutated", %{room: room, u1: u1, u2: u2} do
     assert {:error, :direct_members_fixed} =
-             Chat.ensure_member(room, %{user_id: Ecto.UUID.generate(), role: "member"})
+             Chat.ensure_member(room, %{user_id: user_id_fixture(), role: "member"})
 
     assert {:error, :not_group} = Chat.remove_member(room.id, u1, u2)
   end
@@ -235,18 +252,23 @@ defmodule Narada.ChatTest do
     key = "dm-exact-#{Ecto.UUID.generate()}"
 
     assert {:error, :invalid_dm_members} =
-             Chat.create_room(%{kind: "direct", external_key: key}, [%{user_id: u1}])
+             Chat.create_room(%{kind: "direct", external_key: key}, [
+               %{user_id: u1, subject: subject_for(u1)}
+             ])
 
     assert {:ok, room} =
              Chat.create_room(%{kind: "direct", external_key: key}, [
-               %{user_id: u1},
-               %{user_id: u2}
+               %{user_id: u1, subject: subject_for(u1)},
+               %{user_id: u2, subject: subject_for(u2)}
              ])
 
     assert {:error, :direct_members_fixed} =
              Chat.upsert_room_by_key(key, %{
                "kind" => "direct",
-               "members" => [%{"subject" => u1}, %{"subject" => Ecto.UUID.generate()}]
+               "members" => [
+                 %{"subject" => subject_for(u1)},
+                 %{"subject" => Ecto.UUID.generate()}
+               ]
              })
 
     assert Enum.sort(Enum.map(room.members, & &1.user_id)) == Enum.sort([u1, u2])
@@ -316,7 +338,7 @@ defmodule Narada.ChatTest do
 
   test "a non-member cannot hide a message in a frozen room", %{room: room, u1: u1} do
     {:ok, msg} = Chat.send_message(room.id, u1, %Send{body: "to hide"})
-    outsider = Ecto.UUID.generate()
+    outsider = user_id_fixture()
     freeze_room!(room)
     assert {:error, :not_member} = Chat.hide_message(msg.id, outsider, room.id)
   end
@@ -366,7 +388,7 @@ defmodule Narada.ChatTest do
 
   test "inbox rows batch the visible preview and unread count, matching per-room lookups",
        %{room: direct, u1: u1, u2: u2} do
-    u3 = Ecto.UUID.generate()
+    u3 = user_id_fixture()
 
     group = group_room_fixture(u1, [u2])
 
@@ -408,8 +430,16 @@ defmodule Narada.ChatTest do
       Chat.upsert_room_by_key(key, %{
         "kind" => "direct",
         "members" => [
-          %{"subject" => u1, "display_name" => "A", "avatar_url" => "https://a.test/a.png"},
-          %{"subject" => u2, "display_name" => "Bee", "avatar_url" => "https://b.test/b.png"}
+          %{
+            "subject" => subject_for(u1),
+            "display_name" => "A",
+            "avatar_url" => "https://a.test/a.png"
+          },
+          %{
+            "subject" => subject_for(u2),
+            "display_name" => "Bee",
+            "avatar_url" => "https://b.test/b.png"
+          }
         ]
       })
 

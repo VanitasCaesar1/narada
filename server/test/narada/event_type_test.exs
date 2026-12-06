@@ -54,7 +54,7 @@ defmodule Narada.Ledger.EventTypeTest do
     react(message.id, admin, room.id, false)
     {:ok, _} = edit_message(message.id, other, room.id, "second")
 
-    newcomer = Ecto.UUID.generate()
+    newcomer = user_id_fixture()
     {:ok, _} = Chat.ensure_member(room, %{user_id: newcomer, role: "member"})
     {:ok, _} = Chat.ensure_member(room, %{user_id: newcomer, role: "admin"})
     {:ok, _} = Chat.ensure_member(room, %{user_id: newcomer, display_name: "New"})
@@ -175,15 +175,15 @@ defmodule Narada.Ledger.EventTypeTest do
 
   test "membership.left records cause, reason and actor for each way out", ctx do
     %{room: room, admin: admin, other: other} = ctx
-    leaver = Ecto.UUID.generate()
-    removed = Ecto.UUID.generate()
+    leaver = user_id_fixture()
+    removed = user_id_fixture()
     for id <- [leaver, removed], do: {:ok, _} = Chat.ensure_member(room, %{user_id: id})
     system = Narada.Accounts.system_user_id()
 
     {:ok, _} = Chat.remove_member(room.id, leaver, leaver)
     {:ok, _} = Chat.remove_member(room.id, admin, removed)
     assert {:ok, :removed} = Chat.remove_member_by_admin(room.id, other, "bye")
-    {:ok, third} = Chat.ensure_member(room, %{user_id: Ecto.UUID.generate()})
+    {:ok, third} = Chat.ensure_member(room, %{user_id: user_id_fixture()})
     assert {:ok, :removed} = Chat.remove_member_by_admin(room.id, third.user_id, nil)
 
     left =

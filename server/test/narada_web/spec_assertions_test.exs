@@ -3,7 +3,7 @@ defmodule NaradaWeb.SpecAssertionsTest do
 
   import NaradaWeb.SpecAssertions
 
-  @components ~w(Error ErrorDetails Message Member Room Receipt Watermark ReadState Device
+  @components ~w(AdminMember Error ErrorDetails Message Member Room Receipt Watermark ReadState Device
                  Attachment Report RoomJoinReply RoomEvent Policy User MemberPreferences
                  DeliveredRoomSequence DeviceCheckpoint InboxPage HistoryPage EventsPage Removal
                  SyncPage MessageCreatedPayload MessageEditedPayload MessageDeletedPayload

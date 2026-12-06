@@ -21,6 +21,7 @@ defmodule Narada.Fixtures do
     attrs = Map.put_new_lazy(attrs, :external_key, fn -> "room-#{Ecto.UUID.generate()}" end)
     members = Enum.map(members, &member_attrs/1)
     Enum.each(members, &ensure_user!(&1.user_id))
+    members = Enum.map(members, &Map.put_new(&1, :subject, subject_for(&1.user_id)))
     {:ok, room} = Chat.create_room(attrs, members)
     room
   end
@@ -44,15 +45,25 @@ defmodule Narada.Fixtures do
   end
 
   @doc """
-  Inserts a `users` row with `id = subject = id` for a hs256 token, unless it exists.
-  Does nothing when `id` is not a UUID: such a subject gets its row, with a generated
-  id, from the auth plug.
+  The subject of the fixture user `id`: `"sub-" <> id` for a UUID, and `id` itself otherwise
+  (a non-UUID subject gets its user row, with a generated id, from the auth plug).
+  """
+  def subject_for(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> "sub-" <> uuid
+      :error -> id
+    end
+  end
+
+  @doc """
+  Inserts a `users` row with `id = id` and `subject = "sub-" <> id` for a hs256 token,
+  unless it exists. Does nothing when `id` is not a UUID.
   """
   def ensure_user!(id) do
     case Ecto.UUID.cast(id) do
       {:ok, uuid} ->
         Repo.insert!(
-          %Narada.Accounts.User{id: uuid, issuer: "narada:hs256", subject: uuid},
+          %Narada.Accounts.User{id: uuid, issuer: "narada:hs256", subject: "sub-" <> uuid},
           on_conflict: :nothing
         )
 
@@ -61,6 +72,13 @@ defmodule Narada.Fixtures do
       :error ->
         :ok
     end
+  end
+
+  @doc "Creates a fixture user with a fresh UUID and returns its id."
+  def user_id_fixture do
+    id = Ecto.UUID.generate()
+    ensure_user!(id)
+    id
   end
 
   @doc "Registers a device for `user_id` and returns it."

@@ -34,13 +34,16 @@ defmodule NaradaWeb.SpecAssertions do
     def validate_cast("int64", _data), do: {:error, "not an int64"}
   end
 
-  @spec_path Path.expand("../../../docs/openapi.yaml", __DIR__)
-  @external_resource @spec_path
+  @spec_paths [
+    Path.expand("../../../docs/openapi.yaml", __DIR__),
+    Path.expand("../../../docs/openapi-admin.yaml", __DIR__)
+  ]
+  for path <- @spec_paths, do: @external_resource(path)
   @timestamp ~r/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\z/
 
   @doc "The names of every schema in `components/schemas`."
   @spec component_names() :: [String.t()]
-  def component_names, do: spec().keys |> Map.keys() |> Enum.sort()
+  def component_names, do: specs() |> Enum.flat_map(&Map.keys(&1.keys)) |> Enum.sort()
 
   @doc "Validates `value` against the component `name` and returns its wire form."
   @spec assert_schema(term(), String.t()) :: term()
@@ -62,8 +65,10 @@ defmodule NaradaWeb.SpecAssertions do
   @doc "Validates `value` against the component `name`: `:ok`, or `{:error, error}` without failing the test."
   @spec check_schema(term(), String.t()) :: :ok | {:error, JSV.ValidationError.t()}
   def check_schema(value, name) do
-    %{root: root, keys: keys} = spec()
-    key = Map.get(keys, name) || flunk("no component schema named #{inspect(name)}")
+    {root, key} =
+      Enum.find_value(specs(), fn %{root: root, keys: keys} ->
+        if key = Map.get(keys, name), do: {root, key}
+      end) || flunk("no component schema named #{inspect(name)}")
 
     case JSV.validate(wire(value), root, key: key) do
       {:ok, _} -> :ok
@@ -116,21 +121,22 @@ defmodule NaradaWeb.SpecAssertions do
 
   defp wire(value), do: value |> Jason.encode!() |> Jason.decode!()
 
-  defp spec do
-    case :persistent_term.get({__MODULE__, @spec_path}, nil) do
+  # The client spec and the admin spec, each built on its own.
+  defp specs do
+    case :persistent_term.get({__MODULE__, @spec_paths}, nil) do
       nil ->
-        spec = build()
-        :persistent_term.put({__MODULE__, @spec_path}, spec)
-        spec
+        specs = Enum.map(@spec_paths, &build/1)
+        :persistent_term.put({__MODULE__, @spec_paths}, specs)
+        specs
 
-      spec ->
-        spec
+      specs ->
+        specs
     end
   end
 
-  defp build do
+  defp build(path) do
     {:ok, _} = Application.ensure_all_started(:yaml_elixir)
-    document = YamlElixir.read_from_file!(@spec_path)
+    document = YamlElixir.read_from_file!(path)
     names = document |> get_in(["components", "schemas"]) |> Map.keys()
 
     {root_key, _normalized, ctx} =

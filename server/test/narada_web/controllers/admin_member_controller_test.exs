@@ -61,7 +61,7 @@ defmodule NaradaWeb.Admin.MemberControllerTest do
              )
 
     assert added["display_name"] == "Newbie"
-    assert_schema(added, "Member")
+    assert_schema(added, "AdminMember")
     assert Chat.member?(id, uid)
 
     assert %{

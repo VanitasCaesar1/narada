@@ -201,6 +201,7 @@ defmodule NaradaWeb.WireShapesTest do
 
     assert [%{"user_id" => _, "role" => _} = member | _] = shown["members"]
     assert_schema(member, "Member")
+    assert member["subject"] == subject_for(member["user_id"])
     refute Map.has_key?(member, "last_read_sequence")
     assert_wire_timestamps(%{"shown" => shown, "sync" => sync})
   end

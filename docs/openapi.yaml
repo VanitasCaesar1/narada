@@ -155,11 +155,14 @@ components:
     Member:
       type: object
       description: "A room member. Other members' read positions come from `read_watermarks` and `receipt.read`."
-      required: [user_id, role, display_name, avatar_url, generation, joined_sequence, left_sequence, history_start_sequence]
+      required: [user_id, subject, role, display_name, avatar_url, generation, joined_sequence, left_sequence, history_start_sequence]
       properties:
         user_id:
           type: string
           format: uuid
+        subject:
+          type: string
+          description: "The host's id for the user, copied from the user's JWT `sub`. Visible to co-members, so hosts should use opaque values."
         role:
           anyOf:
             - enum: [admin, member]

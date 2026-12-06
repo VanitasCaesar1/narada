@@ -21,8 +21,10 @@ defmodule NaradaWeb.Admin.UserControllerTest do
     assert {:ok, socket} = connect(UserSocket, %{}, connect_info: %{auth_token: ticket})
     NaradaWeb.Endpoint.subscribe(UserSocket.id(socket))
 
-    assert %{"data" => %{"user_id" => ^user_id, "subject" => ^user_id, "status" => "suspended"}} =
-             admin() |> post("/admin/v1/users/#{user_id}/suspend") |> json_response(200)
+    subject = subject_for(user_id)
+
+    assert %{"data" => %{"user_id" => ^user_id, "subject" => ^subject, "status" => "suspended"}} =
+             admin() |> post("/admin/v1/users/#{subject}/suspend") |> json_response(200)
 
     assert_receive %Phoenix.Socket.Broadcast{
       event: "disconnect",
@@ -49,10 +51,11 @@ defmodule NaradaWeb.Admin.UserControllerTest do
   test "unsuspend restores access" do
     user_id = Ecto.UUID.generate()
     token = TestToken.sign(user_id)
-    admin() |> post("/admin/v1/users/#{user_id}/suspend") |> json_response(200)
+    subject = subject_for(user_id)
+    admin() |> post("/admin/v1/users/#{subject}/suspend") |> json_response(200)
 
     assert %{"data" => %{"status" => "active", "user_id" => ^user_id}} =
-             admin() |> post("/admin/v1/users/#{user_id}/unsuspend") |> json_response(200)
+             admin() |> post("/admin/v1/users/#{subject}/unsuspend") |> json_response(200)
 
     assert %{"data" => _} =
              build_conn()

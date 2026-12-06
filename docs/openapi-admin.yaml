@@ -1,0 +1,48 @@
+openapi: 3.1.0
+info:
+  title: Narada admin API
+  version: 0.1.0
+  description: |
+    The `/admin/v1` host API. This file holds the shared wire shapes as named schemas; the
+    operations are added to `paths` in a later change. Every documented field is always
+    present, and a field without a value is `null`.
+paths: {}
+components:
+  schemas:
+    AdminMember:
+      type: object
+      description: "A room member as the admin API returns it: the client `Member` object plus `send_blocked`."
+      required: [user_id, subject, role, display_name, avatar_url, generation, joined_sequence, left_sequence, history_start_sequence, send_blocked]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        subject:
+          type: string
+          description: "The host's id for the user."
+        role:
+          anyOf:
+            - enum: [admin, member]
+            - type: string
+        display_name:
+          type: [string, "null"]
+        avatar_url:
+          type: [string, "null"]
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        joined_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        left_sequence:
+          type: [integer, "null"]
+          format: int64
+          minimum: 0
+        history_start_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        send_blocked:
+          type: boolean

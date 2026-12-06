@@ -242,7 +242,7 @@ defmodule NaradaWeb.RoomChannelTest do
   } do
     room = group_room_fixture(u1, [u2])
     other = group_room_fixture(u1, [u2])
-    member_id = Ecto.UUID.generate()
+    member_id = user_id_fixture()
     assert {:ok, _} = Chat.ensure_member(room, %{user_id: member_id, role: "member"})
     assert {:ok, _} = Chat.ensure_member(other, %{user_id: member_id, role: "member"})
 

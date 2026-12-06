@@ -7,6 +7,7 @@ defmodule Narada.Chat.RoomMember do
 
   schema "room_members" do
     field :user_id, :binary_id
+    field :subject, :string
     field :role, :string, default: "member"
     field :display_name, :string
     field :avatar_url, :string
@@ -31,6 +32,7 @@ defmodule Narada.Chat.RoomMember do
     |> cast(attrs, [
       :room_id,
       :user_id,
+      :subject,
       :role,
       :display_name,
       :avatar_url,
@@ -45,7 +47,7 @@ defmodule Narada.Chat.RoomMember do
       :generation,
       :last_read_sequence
     ])
-    |> validate_required([:room_id, :user_id])
+    |> validate_required([:room_id, :user_id, :subject])
     |> check_constraint(:role, name: :room_members_role_valid)
     |> validate_number(:joined_sequence, greater_than_or_equal_to: 0)
     |> validate_number(:history_start_sequence, greater_than_or_equal_to: 1)
