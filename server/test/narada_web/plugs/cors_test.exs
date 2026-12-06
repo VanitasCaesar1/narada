@@ -26,6 +26,9 @@ defmodule NaradaWeb.CORSTest do
     assert get_resp_header(conn, "vary") |> Enum.join(",") =~ "origin"
     [headers] = get_resp_header(conn, "access-control-allow-headers")
     refute headers =~ "internal"
+
+    assert get_resp_header(conn, "access-control-expose-headers") ==
+             ["retry-after, x-request-id"]
   end
 
   test "a disallowed origin gets no CORS headers", %{conn: conn} do
@@ -42,6 +45,7 @@ defmodule NaradaWeb.CORSTest do
     assert get_resp_header(conn, "access-control-allow-origin") == [@allowed]
     assert get_resp_header(conn, "access-control-max-age") == ["600"]
     assert get_resp_header(conn, "access-control-allow-credentials") == []
+    assert get_resp_header(conn, "access-control-expose-headers") == ["retry-after, x-request-id"]
   end
 
   test "a preflight from a disallowed origin is not answered with 204", %{conn: conn} do

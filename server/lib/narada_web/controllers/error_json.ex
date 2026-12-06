@@ -33,27 +33,33 @@ defmodule NaradaWeb.ErrorJSON do
 
   @doc """
   Sends the error of `code` as the HTTP response. A `details.retry_after` also sets the
-  `Retry-After` header. It does not halt the connection.
+  `Retry-After` header, and so does any 503 code (`Retry-After: 5`). It does not halt the
+  connection.
   """
   @spec respond(Plug.Conn.t(), atom(), map()) :: Plug.Conn.t()
   def respond(conn, code, details \\ %{}) do
+    status = ErrorCodes.status(code)
+
     conn =
       case details do
         %{retry_after: seconds} ->
           put_resp_header(conn, "retry-after", Integer.to_string(seconds))
+
+        _ when status == 503 ->
+          put_resp_header(conn, "retry-after", "5")
 
         _ ->
           conn
       end
 
     conn
-    |> put_status(ErrorCodes.status(code))
+    |> put_status(status)
     |> Phoenix.Controller.json(%{error: error(code, details)})
   end
 
   @doc """
   Renders an error Phoenix raised, from its template name such as `"404.json"`: 404 is
-  `not_found`, 406 `not_acceptable`, 413 `payload_too_large`, any other 4xx `invalid_request`
+  `not_found`, 406 `not_acceptable`, 413 `payload_too_large`, 415 `unsupported_media_type`, any other 4xx `invalid_request`
   and anything else `internal`. The body's `status` is the status of the response.
   """
   def render(template, _assigns) do
@@ -64,6 +70,7 @@ defmodule NaradaWeb.ErrorJSON do
         404 -> :not_found
         406 -> :not_acceptable
         413 -> :payload_too_large
+        415 -> :unsupported_media_type
         status when status in 400..499 -> :invalid_request
         _ -> :internal
       end

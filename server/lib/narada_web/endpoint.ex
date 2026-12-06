@@ -19,13 +19,16 @@ defmodule NaradaWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
+  # JSON only, no `pass`: any other body content type raises
+  # `Plug.Parsers.UnsupportedMediaTypeError` (415), and a larger body 413.
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
-    pass: ["*/*"],
+    parsers: [:json],
+    length: 1_000_000,
     json_decoder: Phoenix.json_library()
 
-  plug Plug.MethodOverride
   plug Plug.Head
-  plug Plug.Session, @session_options
   plug NaradaWeb.Router
+
+  @doc "The cookie session options; only the `/dev` pipeline of the router uses them."
+  def session_options, do: @session_options
 end

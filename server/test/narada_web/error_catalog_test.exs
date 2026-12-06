@@ -20,7 +20,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
                    operation_corrupt sync_append_failed object_missing no_jwks token_expired
                    token_not_yet_valid missing_claim http_status)a
 
-  @phoenix_codes ~w(not_found not_acceptable payload_too_large)a
+  @phoenix_codes ~w(not_found not_acceptable payload_too_large unsupported_media_type)a
 
   describe "generated docs" do
     test "errors.md and errors.json equal the generator output" do
@@ -258,9 +258,9 @@ defmodule NaradaWeb.ErrorCatalogTest do
         build_conn()
         |> put_req_header("authorization", "Bearer " <> token)
         |> get("/api/inbox")
-        |> json_response(503)
 
-      assert_object(body, "auth_unavailable", 503, %{})
+      assert get_resp_header(body, "retry-after") == ["5"]
+      assert_object(json_response(body, 503), "auth_unavailable", 503, %{})
     end
   end
 
@@ -280,6 +280,38 @@ defmodule NaradaWeb.ErrorCatalogTest do
       assert_object(Jason.decode!(body), "invalid_request", 400, %{})
     end
 
+    test "a form-encoded body is unsupported_media_type" do
+      conn = put_req_header(build_conn(), "content-type", "application/x-www-form-urlencoded")
+
+      assert {415, _headers, body} =
+               assert_error_sent(415, fn -> post(conn, "/api/inbox", "a=b") end)
+
+      assert_object(Jason.decode!(body), "unsupported_media_type", 415, %{})
+    end
+
+    test "a body over 1,000,000 bytes is payload_too_large" do
+      conn = put_req_header(build_conn(), "content-type", "application/json")
+      big = ~s({"a":") <> String.duplicate("x", 1_000_000) <> ~s("})
+
+      assert {413, _headers, body} =
+               assert_error_sent(413, fn -> post(conn, "/api/inbox", big) end)
+
+      assert_object(Jason.decode!(body), "payload_too_large", 413, %{})
+    end
+
+    test "a _method field does not override the HTTP method" do
+      conn = put_req_header(build_conn(), "content-type", "application/json")
+
+      body =
+        conn |> post("/api/v1/devices/current", ~s({"_method":"DELETE"})) |> json_response(404)
+
+      assert_object(body, "not_found", 404, %{})
+    end
+
+    test "requests without a body or content type still work" do
+      assert %{"ok" => true} = build_conn() |> get("/health") |> json_response(200)
+    end
+
     test "a client that does not accept JSON gets not_acceptable" do
       conn = put_req_header(authed(Ecto.UUID.generate()), "accept", "text/html")
 
@@ -291,7 +323,10 @@ defmodule NaradaWeb.ErrorCatalogTest do
       assert %{error: %{code: "payload_too_large", status: 413}} =
                ErrorJSON.render("413.json", %{})
 
-      assert %{error: %{code: "invalid_request", status: 415}} = ErrorJSON.render("415.json", %{})
+      assert %{error: %{code: "unsupported_media_type", status: 415}} =
+               ErrorJSON.render("415.json", %{})
+
+      assert %{error: %{code: "invalid_request", status: 410}} = ErrorJSON.render("410.json", %{})
       assert %{error: %{code: "internal", status: 500}} = ErrorJSON.render("500.json", %{})
       assert %{error: %{code: "internal", status: 502}} = ErrorJSON.render("502.json", %{})
     end

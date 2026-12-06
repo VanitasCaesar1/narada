@@ -11,6 +11,20 @@ defmodule NaradaWeb.Router do
     plug NaradaWeb.Plugs.AdminAuth
   end
 
+  # Only the /dev dashboard uses a cookie session; the API authenticates with bearer tokens.
+  pipeline :dev_browser do
+    plug :dev_session
+    plug :fetch_session
+    plug :protect_from_forgery
+  end
+
+  # The options are read per request. The endpoint plugs this router, so reading them from the
+  # endpoint while the router compiles deadlocks a build with compile-time plug init (prod).
+  @doc false
+  def dev_session(conn, _opts) do
+    Plug.Session.call(conn, Plug.Session.init(NaradaWeb.Endpoint.session_options()))
+  end
+
   get "/health", NaradaWeb.HealthController, :show
 
   scope "/api", NaradaWeb do
@@ -67,7 +81,7 @@ defmodule NaradaWeb.Router do
     import Phoenix.LiveDashboard.Router
 
     scope "/dev" do
-      pipe_through [:fetch_session, :protect_from_forgery]
+      pipe_through :dev_browser
       live_dashboard "/dashboard", metrics: NaradaWeb.Telemetry
     end
   end

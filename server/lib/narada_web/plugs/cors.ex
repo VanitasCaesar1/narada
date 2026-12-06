@@ -40,6 +40,7 @@ defmodule NaradaWeb.CORS do
     |> put_resp_header("access-control-allow-headers", "authorization,content-type")
     |> put_resp_header("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
     |> put_resp_header("access-control-max-age", @max_age)
+    |> put_resp_header("access-control-expose-headers", "retry-after, x-request-id")
     |> put_resp_header("vary", "origin")
   end
 end

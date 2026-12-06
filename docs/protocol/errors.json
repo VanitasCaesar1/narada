@@ -231,6 +231,13 @@
     "meaning": "The body exceeds the size the server accepts."
   },
   {
+    "code": "unsupported_media_type",
+    "status": 415,
+    "client_action": "fix_request",
+    "message": "The request body must be JSON.",
+    "meaning": "A request with a body must send `Content-Type: application/json`."
+  },
+  {
     "code": "validation_failed",
     "status": 422,
     "client_action": "fix_request",

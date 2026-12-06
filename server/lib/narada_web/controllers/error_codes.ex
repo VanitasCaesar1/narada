@@ -80,6 +80,8 @@ defmodule NaradaWeb.ErrorCodes do
      "Admin only. The operation needs an active user."},
     {:payload_too_large, 413, :fix_request, "The request body is too large.",
      "The body exceeds the size the server accepts."},
+    {:unsupported_media_type, 415, :fix_request, "The request body must be JSON.",
+     "A request with a body must send `Content-Type: application/json`."},
     {:validation_failed, 422, :fix_request, "The request is invalid.",
      "One or more fields failed validation. `details.fields` lists them."},
     {:operation_conflict, 422, :fix_request,
