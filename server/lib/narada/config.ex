@@ -279,6 +279,13 @@ defmodule Narada.Config do
     end
   end
 
+  @doc """
+  Reads `NARADA_BENCH_METRICS`: `true` turns on the benchmark metrics logger. Off by default;
+  anything but `true` or `false` raises.
+  """
+  @spec bench_metrics!(map()) :: boolean()
+  def bench_metrics!(env) when is_map(env), do: bool!(env, "NARADA_BENCH_METRICS")
+
   defp required!(env, name) do
     blank_to_nil(env[name]) ||
       raise "environment variable #{name} is required when NARADA_S3_BUCKET is set"

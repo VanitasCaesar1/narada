@@ -72,6 +72,7 @@ All configuration is by environment variable, read in `server/config/runtime.exs
 | `NARADA_UPLOAD_MAX_BYTES` | no | `26214400` | Upload size cap: an integer from 1 to 5368709120 (the single presigned PUT limit). Anything else raises at boot |
 | `NARADA_UPLOAD_ALLOWED_TYPES` | no | images, video, audio, PDF, text, zip and Office types | `*` alone allows any well-formed type, or a comma-separated list of `type/subtype` (no wildcards or parameters). Downloads are inline only for JPEG, PNG, WebP, GIF, HEIC, HEIF, video and audio; everything else, SVG included, is an attachment. Anything invalid raises at boot |
 | `NARADA_RATE_LIMIT_SEND`, `_REACTION`, `_UPLOAD`, `_TYPING` | no | `40`, `60`, `20`, `60` | Requests per user per minute, an integer from 0 to 10000; `0` turns that limit off. Counted per node, so in a cluster the effective limit is the number of nodes times the setting. Anything else raises at boot |
+| `NARADA_BENCH_METRICS` | no | `false` | `true` logs one JSON line tagged `bench_metrics` every 10 seconds with count, median, p95 and p99 for the send transaction time and the insert-to-broadcast time. For load runs; anything but `true` or `false` raises at boot |
 | `config :narada, :push_adapter` | no | `Narada.Push.Noop` | A config key, not an env var. The default does nothing |
 
 ## Deployment

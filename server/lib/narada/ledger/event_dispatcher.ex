@@ -37,5 +37,15 @@ defmodule Narada.Ledger.EventDispatcher do
     end)
   end
 
-  defp publish(event, attachments), do: Realtime.room_event(event.room_id, event, attachments)
+  defp publish(event, attachments) do
+    Realtime.room_event(event.room_id, event, attachments)
+
+    :telemetry.execute(
+      [:narada, :ledger, :dispatch],
+      %{
+        insert_to_broadcast_us: DateTime.diff(DateTime.utc_now(), event.inserted_at, :microsecond)
+      },
+      %{type: event.type}
+    )
+  end
 end

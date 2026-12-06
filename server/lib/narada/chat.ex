@@ -1990,13 +1990,17 @@ defmodule Narada.Chat do
 
   defp do_send(room, sender_id, attrs, opts) do
     name = :message
+    started = System.monotonic_time()
 
     case Multi.new() |> message_multi(name, room, sender_id, attrs, opts) |> Repo.transaction() do
       {:ok, changes} ->
+        replayed = replayed?(changes, name)
+        emit_send_stop(started, replayed, attrs)
+
         message =
           changes |> Map.fetch!(name) |> Repo.preload([:reactions, :receipts, :attachments])
 
-        if replayed?(changes, name) do
+        if replayed do
           {:ok, message, :replayed}
         else
           Ledger.dispatch(room.id)
@@ -2007,6 +2011,14 @@ defmodule Narada.Chat do
       {:error, _operation, reason, _changes} ->
         {:error, reason}
     end
+  end
+
+  defp emit_send_stop(started, replayed, %MessageParams.Send{attachments: attachments}) do
+    :telemetry.execute(
+      [:narada, :message, :send, :stop],
+      %{duration: System.monotonic_time() - started},
+      %{replayed: replayed, attachment_count: length(attachments)}
+    )
   end
 
   defp add_message_delivery_steps(multi, name, room, sender_id, params, opts) do
