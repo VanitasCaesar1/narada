@@ -74,6 +74,10 @@ All configuration is by environment variable, read in `server/config/runtime.exs
 | `NARADA_RATE_LIMIT_SEND`, `_REACTION`, `_UPLOAD`, `_TYPING` | no | `40`, `60`, `20`, `60` | Requests per user per minute, an integer from 0 to 10000; `0` turns that limit off. Counted per node, so in a cluster the effective limit is the number of nodes times the setting. Anything else raises at boot |
 | `config :narada, :push_adapter` | no | `Narada.Push.Noop` | A config key, not an env var. The default does nothing |
 
+## Deployment
+
+Run Narada behind a reverse proxy. The proxy should terminate TLS and enforce per-IP rate limits on failed authentication (`401` and `403` responses): behind the proxy Narada sees the proxy's address rather than the client's, and its own rate limits count only authenticated users. Narada redirects plain HTTP to HTTPS using `X-Forwarded-Proto` unless `NARADA_FORCE_SSL=false`. Keep the object store bucket private; Narada gives clients short-lived presigned URLs and never makes objects public. The [threat model](docs/security/threat-model.md) lists what Narada protects and which controls are left to the operator.
+
 ## Client API
 
 Apps talk to Narada over HTTP under `/api/v1` and over one WebSocket. Both use the user's JWT from your application. Start with the [client quickstart](docs/client-quickstart.md), which walks through tokens, devices, messages and the socket with `curl`.
