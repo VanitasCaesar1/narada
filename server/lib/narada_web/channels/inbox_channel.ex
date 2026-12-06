@@ -18,4 +18,9 @@ defmodule NaradaWeb.InboxChannel do
     push(socket, event, payload)
     {:noreply, socket}
   end
+
+  # The inbox topic takes no client events.
+  @impl true
+  def handle_in(_event, _payload, socket),
+    do: {:reply, {:error, NaradaWeb.ErrorJSON.from_reason(:unknown_event)}, socket}
 end

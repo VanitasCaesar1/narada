@@ -114,7 +114,7 @@ defmodule NaradaWeb.RoomControllerTest do
              Enum.sort(~w(id kind external_key name last_message_at last_message_preview
                           last_message_sender_id last_message_sequence unread_count high_water_sequence
                           last_read_sequence membership_generation history_start_sequence
-                          notifications_muted archived hidden members policy))
+                          notifications_muted archived hidden version members policy))
 
     assert %{
              "permissions" => permissions,

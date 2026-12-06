@@ -78,6 +78,7 @@ jobs:
           restore-keys: mix-${{ runner.os }}-
       - run: mix deps.get
       - run: mix test
+      - run: elixir --sname ci -S mix test --only cluster
       - run: mix ecto.rollback --all && mix ecto.migrate
 
   prod-config:

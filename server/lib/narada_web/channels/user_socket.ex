@@ -1,11 +1,18 @@
 defmodule NaradaWeb.UserSocket do
-  use Phoenix.Socket
+  # Clients join the rooms on screen only; `inbox:` covers the rest.
+  @max_channels_per_transport 100
+
+  use Phoenix.Socket, max_channels_per_transport: @max_channels_per_transport
 
   alias Narada.{Devices, SocketTicket}
 
   channel "room:*", NaradaWeb.RoomChannel
   channel "inbox:*", NaradaWeb.InboxChannel
   channel "presence:*", NaradaWeb.PresenceChannel
+
+  @doc "The most channels one socket may join; Phoenix refuses a join beyond it."
+  @spec max_channels_per_transport() :: pos_integer()
+  def max_channels_per_transport, do: @max_channels_per_transport
 
   @impl true
   def connect(_params, socket, %{auth_token: ticket}) when is_binary(ticket) and ticket != "" do

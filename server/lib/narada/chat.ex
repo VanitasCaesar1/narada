@@ -523,7 +523,7 @@ defmodule Narada.Chat do
         end
       end)
       |> tap(fn
-        {:ok, room} -> broadcast_inbox_for_room(room.id, "room.created")
+        {:ok, room} -> broadcast_inbox_for_room(room.id, "membership.joined")
         _ -> :ok
       end)
     end
@@ -675,7 +675,7 @@ defmodule Narada.Chat do
 
         case add_membership_epoch(room, member_attrs, actor_id: Accounts.system_user_id()) do
           {:ok, member} ->
-            broadcast_inbox_update(member.user_id, room.id, "member.added")
+            broadcast_inbox_update(member.user_id, room.id, "membership.joined")
             {:ok, member, :added}
 
           {:error, :already_member} ->
@@ -899,16 +899,21 @@ defmodule Narada.Chat do
                  "generation" => member.generation,
                  "cause" => cause
                }),
+             # Read inside the transaction, where the append holds the row: exactly the
+             # sequence of the entry that removed the room.
+             %{^target_user_id => version} = Sync.versions([target_user_id]),
              remaining_ids =
                for(m <- members, m.user_id != member.user_id, do: m.user_id),
              {:ok, _} <- Sync.append_many(Repo, remaining_ids, room.id, "room.head"),
              {:ok, _job} <- Ledger.enqueue_dispatch(Repo, room.id) do
-          {:ok, member}
+          {:ok, {member, version}}
         end
       end)
 
-    with {:ok, member} <- result do
+    with {:ok, {member, version}} <- result do
       Ledger.dispatch(room_id)
+      broadcast_inbox_removed(member.user_id, room_id, "left", version)
+      broadcast_inbox_for_room(room_id, "membership.left")
       {:ok, member}
     end
   end
@@ -945,6 +950,8 @@ defmodule Narada.Chat do
   """
   def list_inbox(user_id, opts \\ []) do
     archived = Keyword.get(opts, :archived, false)
+    # Before the rooms are read, so no room is older than its version.
+    versions = Sync.versions([user_id])
 
     from(r in Room,
       join: m in RoomMember,
@@ -957,6 +964,7 @@ defmodule Narada.Chat do
     )
     |> Repo.all()
     |> sort_inbox_by_visible_activity()
+    |> Enum.map(&Map.put(&1, :version, Map.fetch!(versions, user_id)))
   end
 
   defp sort_inbox_by_visible_activity(rows) do
@@ -975,11 +983,17 @@ defmodule Narada.Chat do
 
   @doc """
   The inbox row of one room for one member: `%{room:, membership:, visible_last_message:,
-  visible_unread_count:}`, the data `NaradaWeb.RoomJSON.room/1` renders. `room.members` must
+  visible_unread_count:, version:}`, the data `NaradaWeb.RoomJSON.room/1` renders. `room.members` must
   be preloaded.
   """
   def room_row(%Room{} = room, %RoomMember{} = membership) do
-    [%{room: room, membership: membership}] |> attach_visible_activity() |> hd()
+    user_id = membership.user_id
+    %{^user_id => version} = Sync.versions([user_id])
+
+    [%{room: room, membership: membership}]
+    |> attach_visible_activity()
+    |> hd()
+    |> Map.put(:version, version)
   end
 
   @doc """
@@ -1146,12 +1160,17 @@ defmodule Narada.Chat do
         {:ok, _} =
           Sync.append(Repo, user_id, room.id, "room.hidden", %{"removed" => true})
 
-        updated
+        %{^user_id => version} = Sync.versions([user_id])
+        {updated, version}
       end)
-      |> tap(fn
-        {:ok, _} -> broadcast_inbox_update(user_id, room.id, "room.hidden")
-        _ -> :ok
-      end)
+      |> case do
+        {:ok, {updated, version}} ->
+          broadcast_inbox_removed(user_id, room.id, "hidden", version)
+          {:ok, updated}
+
+        error ->
+          error
+      end
     end
   end
 
@@ -1349,7 +1368,7 @@ defmodule Narada.Chat do
           end
         end
       end)
-      |> finish_message_mutation(room.id, "message.updated")
+      |> finish_message_mutation(room.id, "message.edited")
     end
   end
 
@@ -1448,13 +1467,15 @@ defmodule Narada.Chat do
             |> MessageHide.changeset(%{message_id: message_id, user_id: user_id})
             |> Repo.insert!(on_conflict: :nothing)
 
-          {:ok, _} = Sync.append(Repo, user_id, room.id, "message.hidden")
+          {:ok, _} =
+            Sync.append(Repo, user_id, room.id, "message.hidden", %{"message_id" => message_id})
+
           result
         end)
       end)
       |> case do
         {:ok, hide} ->
-          broadcast_inbox_update(user_id, message.room_id, "message.hidden")
+          broadcast_inbox_update(user_id, message.room_id, "message.hidden", message_id)
           {:ok, hide}
 
         {:error, _} = err ->
@@ -1933,7 +1954,7 @@ defmodule Narada.Chat do
           {:ok, message, :replayed}
         else
           Ledger.dispatch(room.id)
-          broadcast_inbox_for_room(room.id, "message.new")
+          broadcast_inbox_for_room(room.id, "message.created")
           {:ok, message, :created}
         end
 
@@ -2488,29 +2509,51 @@ defmodule Narada.Chat do
 
   defp replayed?(changes, name), do: not is_nil(Map.fetch!(changes, {name, :ledger}).replay)
 
+  # Tells every active member whose membership is not hidden. The versions are read before
+  # the room, so each row is at least as new as its version.
   defp broadcast_inbox_for_room(room_id, reason) do
+    versions = room_member_versions(room_id)
+
     case get_room(room_id) do
       %Room{} = room ->
         room.members
+        |> Enum.filter(&is_nil(&1.hidden_at))
         |> Enum.map(&%{room: room, membership: &1})
         |> attach_visible_activity()
-        |> Enum.each(&broadcast_inbox(&1.membership.user_id, &1, reason))
+        |> Enum.each(fn row ->
+          user_id = row.membership.user_id
+          row = Map.put(row, :version, Map.get(versions, user_id, 0))
+          Realtime.inbox_updated(user_id, row, reason)
+        end)
 
       nil ->
         :ok
     end
   end
 
-  defp broadcast_inbox_update(user_id, room_id, reason) do
+  defp room_member_versions(room_id), do: room_id |> active_member_ids_for() |> Sync.versions()
+
+  defp active_member_ids_for(room_id), do: active_member_ids(Repo, room_id)
+
+  defp broadcast_inbox_update(user_id, room_id, reason, message_id \\ nil) do
+    %{^user_id => version} = Sync.versions([user_id])
+
     with %Room{} = room <- get_room(room_id),
          %RoomMember{} = membership <- get_member(room.id, user_id) do
-      broadcast_inbox(user_id, room_row(room, membership), reason)
+      row = room |> room_row_unversioned(membership) |> Map.put(:version, version)
+      Realtime.inbox_updated(user_id, row, reason, message_id)
     else
       _ -> :ok
     end
   end
 
-  defp broadcast_inbox(user_id, row, reason), do: Realtime.inbox_updated(user_id, row, reason)
+  defp room_row_unversioned(room, membership),
+    do: [%{room: room, membership: membership}] |> attach_visible_activity() |> hd()
+
+  # `inbox.removed` for a member whose room left the inbox. `version` is the sequence of the
+  # sync entry that removed the room, the same value `/sync` reports in `removals[]`.
+  defp broadcast_inbox_removed(user_id, room_id, reason, version),
+    do: Realtime.inbox_removed(user_id, room_id, reason, version)
 
   defp validate_member_count(attrs, members) do
     kind = attrs[:kind] || attrs["kind"]

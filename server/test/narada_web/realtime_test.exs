@@ -44,7 +44,7 @@ defmodule NaradaWeb.RealtimeTest do
 
   test "server_events/0 and client_events/0 list the registry" do
     assert Realtime.server_events() ==
-             ~w(room.event typing receipt.read receipt.delivered inbox.updated)
+             ~w(room.event typing receipt.read receipt.delivered inbox.updated inbox.removed presence.updated)
 
     assert "message:send" in Realtime.client_events()["room"]
     refute "reaction:toggle" in Realtime.client_events()["room"]

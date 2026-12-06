@@ -145,7 +145,7 @@ defmodule NaradaWeb.ClientRoutesTest do
 
       assert data == %{"notifications_muted" => true, "archived" => true}
 
-      assert_receive {"inbox.updated", %{reason: "archive.updated"} = room}
+      assert_receive {"inbox.updated", %{reason: "archive.updated", room: room}}
       assert room.notifications_muted and room.archived
       refute_receive {"inbox.updated", _}, 50
     end

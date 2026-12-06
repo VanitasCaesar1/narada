@@ -36,10 +36,31 @@ defmodule Narada.Sync do
     end
   end
 
+  @doc """
+  The sync high water of each user as `%{user_id => version}` (0 for a user with no entries),
+  in one query. A room object carries its user's `version`; read it **before** the room data
+  so the object is never older than its version.
+  """
+  @spec versions([String.t()]) :: %{String.t() => non_neg_integer()}
+  def versions([]), do: %{}
+
+  def versions(user_ids) do
+    found =
+      from(state in UserSyncState,
+        where: state.user_id in ^user_ids,
+        select: {state.user_id, state.high_water_sequence}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    Map.new(user_ids, &{&1, Map.get(found, &1, 0)})
+  end
+
   def fetch(user_id, nil, _opts), do: full_snapshot(user_id)
 
   def fetch(user_id, cursor, opts) when is_binary(cursor) do
     with {:ok, sequence} <- decode_cursor(cursor, user_id),
+         %{^user_id => version} <- versions([user_id]),
          state <- state(user_id),
          :ok <- check_floor(sequence, state),
          true <- sequence <= state.high_water_sequence || {:error, :sync_cursor_expired} do
@@ -56,13 +77,14 @@ defmodule Narada.Sync do
       events = Enum.take(rows, limit)
       next_sequence = if events == [], do: sequence, else: List.last(events).sequence
       {changed_ids, removals} = changed_rooms(events)
-      {rooms, hidden} = room_heads(user_id, changed_ids)
+      {rooms, hidden} = room_heads(user_id, version, changed_ids)
+      sequences = newest_sequences(events)
 
       {:ok,
        %{
          full_resync: false,
          rooms: rooms,
-         removals: removals ++ hidden_removals(hidden),
+         removals: removals ++ hidden_removals(hidden, sequences),
          next_cursor: encode_cursor(user_id, next_sequence),
          has_more: length(rows) > limit
        }}
@@ -72,6 +94,7 @@ defmodule Narada.Sync do
   def fetch(_user_id, _cursor, _opts), do: {:error, :invalid_cursor}
 
   def full_snapshot(user_id) do
+    %{^user_id => version} = versions([user_id])
     state = state(user_id)
 
     room_ids =
@@ -83,7 +106,7 @@ defmodule Narada.Sync do
       )
       |> Repo.all()
 
-    {rooms, _hidden} = room_heads(user_id, room_ids)
+    {rooms, _hidden} = room_heads(user_id, version, room_ids)
 
     {:ok,
      %{
@@ -209,20 +232,23 @@ defmodule Narada.Sync do
 
   # The newest entry of each room decides. A `membership.left` or `room.hidden` entry is a
   # removal and its type names the reason; any other entry marks the room as changed.
-  # Returns `{changed_room_ids, removals}` with `removals` as `[%{id:, reason:}]`.
+  # Returns `{changed_room_ids, removals}` with `removals` as `[%{id:, reason:, version:}]`;
+  # `version` is the sequence of the entry that decided.
   @doc false
   def changed_rooms(events) do
     events
     |> Enum.reduce(%{}, fn event, rooms ->
-      if event.room_id, do: Map.put(rooms, event.room_id, removal_reason(event.type)), else: rooms
+      if event.room_id,
+        do: Map.put(rooms, event.room_id, {removal_reason(event.type), event.sequence}),
+        else: rooms
     end)
     |> Enum.sort()
     |> Enum.reduce({[], []}, fn
-      {room_id, nil}, {changed, removals} ->
+      {room_id, {nil, _sequence}}, {changed, removals} ->
         {[room_id | changed], removals}
 
-      {room_id, reason}, {changed, removals} ->
-        {changed, [%{id: room_id, reason: reason} | removals]}
+      {room_id, {reason, sequence}}, {changed, removals} ->
+        {changed, [%{id: room_id, reason: reason, version: sequence} | removals]}
     end)
     |> then(fn {changed, removals} -> {Enum.reverse(changed), Enum.reverse(removals)} end)
   end
@@ -233,9 +259,9 @@ defmodule Narada.Sync do
 
   # `{rooms, hidden_room_ids}`: a changed room whose membership is hidden is not a room in
   # `/sync`; the caller reports it as a removal.
-  defp room_heads(_user_id, []), do: {[], []}
+  defp room_heads(_user_id, _version, []), do: {[], []}
 
-  defp room_heads(user_id, room_ids) do
+  defp room_heads(user_id, version, room_ids) do
     {hidden, visible} =
       from(room in Room,
         join: member in RoomMember,
@@ -249,11 +275,20 @@ defmodule Narada.Sync do
       |> Repo.all()
       |> Enum.split_with(&(not is_nil(&1.membership.hidden_at)))
 
-    {Narada.Chat.attach_visible_activity(visible),
-     hidden |> Enum.map(& &1.room.id) |> Enum.sort()}
+    rooms =
+      visible
+      |> Narada.Chat.attach_visible_activity()
+      |> Enum.map(&Map.put(&1, :version, version))
+
+    {rooms, hidden |> Enum.map(& &1.room.id) |> Enum.sort()}
   end
 
-  defp hidden_removals(room_ids), do: Enum.map(room_ids, &%{id: &1, reason: "hidden"})
+  defp newest_sequences(events) do
+    for event <- events, event.room_id, into: %{}, do: {event.room_id, event.sequence}
+  end
+
+  defp hidden_removals(room_ids, sequences),
+    do: Enum.map(room_ids, &%{id: &1, reason: "hidden", version: Map.fetch!(sequences, &1)})
 
   defp encode_cursor(user_id, sequence) do
     Phoenix.Token.sign(NaradaWeb.Endpoint, @cursor_salt, {user_id, sequence})

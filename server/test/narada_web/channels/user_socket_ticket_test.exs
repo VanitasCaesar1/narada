@@ -40,6 +40,17 @@ defmodule NaradaWeb.UserSocketTicketTest do
            }
   end
 
+  test "the socket speaks only the V2 serializer and caps frames and channels" do
+    assert [{"/socket", UserSocket, options}] = NaradaWeb.Endpoint.__sockets__()
+    websocket = options[:websocket]
+
+    assert [{Phoenix.Socket.V2.JSONSerializer, "~> 2.0.0"}] = websocket[:serializer]
+    assert websocket[:max_frame_size] == 262_144
+    refute options[:longpoll]
+
+    assert UserSocket.max_channels_per_transport() == 100
+  end
+
   test "connects with a valid ticket and minimal claims", context do
     {ticket, _expires_at} = SocketTicket.issue(context.user_id, context.device.id)
 

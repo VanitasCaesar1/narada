@@ -170,7 +170,9 @@ defmodule NaradaWeb.PagingSyncTest do
         |> get("/api/v1/sync", %{"cursor" => first["next_cursor"]})
         |> assert_schema_page()
 
-      assert page["data"]["removals"] == [%{"id" => group.id, "reason" => "left"}]
+      assert [%{"id" => id, "reason" => "left", "version" => version}] = page["data"]["removals"]
+      assert id == group.id
+      assert is_integer(version) and version > 0
       refute group.id in Enum.map(page["data"]["rooms"], & &1["id"])
     end
 
@@ -184,7 +186,11 @@ defmodule NaradaWeb.PagingSyncTest do
         |> get("/api/v1/sync", %{"cursor" => first["next_cursor"]})
         |> assert_schema_page()
 
-      assert page["data"]["removals"] == [%{"id" => ctx.room.id, "reason" => "hidden"}]
+      assert [%{"id" => id, "reason" => "hidden", "version" => version}] =
+               page["data"]["removals"]
+
+      assert id == ctx.room.id
+      assert is_integer(version)
       assert page["data"]["rooms"] == []
 
       snapshot = ctx.conn |> get("/api/v1/sync") |> json_response(200)
@@ -210,7 +216,11 @@ defmodule NaradaWeb.PagingSyncTest do
         |> get("/api/v1/sync", %{"cursor" => first["next_cursor"]})
         |> assert_schema_page()
 
-      assert page["data"]["removals"] == [%{"id" => ctx.room.id, "reason" => "hidden"}]
+      assert [%{"id" => id, "reason" => "hidden", "version" => version}] =
+               page["data"]["removals"]
+
+      assert id == ctx.room.id
+      assert is_integer(version)
       assert page["data"]["rooms"] == []
     end
 

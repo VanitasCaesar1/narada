@@ -22,6 +22,8 @@ defmodule Narada.Presence do
 
   def device_topic, do: @device_topic
   def events_topic, do: @events_topic
+  def intents, do: @intents
+  def activities, do: @activities
   def valid_intent?(intent), do: intent in @intents
   def valid_activity?(activity), do: activity in @activities
 

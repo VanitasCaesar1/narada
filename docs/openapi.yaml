@@ -200,7 +200,7 @@ components:
     Room:
       type: object
       description: "The room object of `/inbox`, `/sync`, `GET /rooms/{room_id}` and `inbox.updated`."
-      required: [id, kind, external_key, name, last_message_at, last_message_preview, last_message_sender_id, last_message_sequence, unread_count, high_water_sequence, last_read_sequence, membership_generation, history_start_sequence, notifications_muted, archived, hidden, members, policy]
+      required: [id, kind, external_key, name, last_message_at, last_message_preview, last_message_sender_id, last_message_sequence, unread_count, high_water_sequence, last_read_sequence, membership_generation, history_start_sequence, notifications_muted, archived, hidden, version, members, policy]
       properties:
         id:
           type: string
@@ -253,6 +253,11 @@ components:
           type: boolean
         hidden:
           type: boolean
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "The caller's sync high water, read before the room data. Replace a stored room only when `version` is at least the stored one, and ignore an `inbox.updated` whose `version` is not greater than the tombstone of an `inbox.removed` or `removals` entry for the room."
         members:
           type: array
           items:
@@ -685,6 +690,108 @@ components:
     ReceiptRead:
       description: "The `receipt.read` event of a room topic: the member's new read position, a `Watermark`. Apply it as a monotonic maximum."
       $ref: '#/components/schemas/Watermark'
+    InboxUpdated:
+      type: object
+      description: "The `inbox.updated` event of the `inbox:<user_id>` topic: a room changed for the caller. `reason` is an open enum (`message.created`, `message.edited`, `message.deleted`, `message.hidden`, `receipt.read`, `membership.joined`, `membership.updated`, `membership.left`, `mute.updated`, `archive.updated`, `room.updated`); an unknown reason means replace the row. Recovery is `GET /sync`."
+      required: [reason, message_id, room]
+      properties:
+        reason:
+          type: string
+        message_id:
+          type: [string, "null"]
+          format: uuid
+          description: "The hidden message for reason `message.hidden`; null otherwise."
+        room:
+          $ref: '#/components/schemas/Room'
+    InboxRemoved:
+      type: object
+      description: "The `inbox.removed` event of the `inbox:<user_id>` topic: a room left the caller's inbox. Keep a tombstone `{id, version}` and ignore any later `inbox.updated` for the room whose `version` is not greater."
+      required: [id, reason, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        reason:
+          anyOf:
+            - enum: [left, hidden]
+            - type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+    PresenceStatus:
+      type: object
+      description: "A user's effective presence. `intent` and `version` are the user's chosen intent and its version."
+      required: [status, intent, version]
+      properties:
+        status:
+          anyOf:
+            - enum: [online, idle, dnd, offline]
+            - type: string
+        intent:
+          anyOf:
+            - enum: [online, idle, dnd, offline]
+            - type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+    PresenceUpdated:
+      description: "The `presence.updated` event of the `presence:<user_id>` topic: the latest state of one user. It has no sequence and may repeat."
+      allOf:
+        - $ref: '#/components/schemas/PresenceStatus'
+        - type: object
+          required: [user_id]
+          properties:
+            user_id: {type: string, format: uuid}
+    PresenceJoinReply:
+      type: object
+      description: "The reply to joining `presence:<user_id>`: the caller's own intent and the status of the requested `user_ids` the caller may see. The join takes `activity` (`active` or `idle`, required) and `user_ids`; the device is the one the socket ticket proved."
+      required: [intent, version, users]
+      properties:
+        intent:
+          type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+        users:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/PresenceStatus'
+    PresenceQueryReply:
+      type: object
+      description: "The reply to the `query` event."
+      required: [users]
+      properties:
+        users:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/PresenceStatus'
+    PresenceIntentReply:
+      type: object
+      description: "The reply to the `intent:set` event."
+      required: [intent, version, status]
+      properties:
+        intent:
+          type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        status:
+          type: string
+    PresenceActivityReply:
+      type: object
+      description: "The reply to the `activity:set` event."
+      required: [activity, status]
+      properties:
+        activity:
+          anyOf:
+            - enum: [active, idle]
+            - type: string
+        status:
+          type: string
     User:
       type: object
       description: "A user another client may look up: the caller, the system user, or anyone who shares or shared a room with the caller."
@@ -781,8 +888,8 @@ components:
           minimum: 1
     Removal:
       type: object
-      description: "A room the caller no longer has in the inbox. `reason` is an open enum: `left` (the membership ended) or `hidden` (the caller hid the room)."
-      required: [id, reason]
+      description: "A room the caller no longer has in the inbox. `reason` is an open enum: `left` (the membership ended) or `hidden` (the caller hid the room). Keep `{id, version}` as a tombstone and ignore any later `inbox.updated` for the room whose `version` is not greater."
+      required: [id, reason, version]
       properties:
         id:
           type: string
@@ -791,6 +898,10 @@ components:
           anyOf:
             - enum: [left, hidden]
             - type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 0
     SyncPage:
       type: object
       description: "The body of `GET /sync`. A Log response: `next_cursor` is opaque and never null; keep paging while `has_more` is true. With `full_resync: true` the rooms are a snapshot of the caller's visible rooms (hidden memberships are left out); the client evicts rooms missing from the snapshot only after the last page. Every unusable cursor is `409 sync_cursor_expired`; call `/sync` again without a cursor."

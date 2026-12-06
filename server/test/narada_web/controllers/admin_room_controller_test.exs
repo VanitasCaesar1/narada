@@ -117,7 +117,8 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
       assert [_] = sync_rows(user, id, "room.updated")
     end
 
-    assert_receive {"inbox.updated", %{reason: "room.updated", id: ^id, policy: %{frozen: true}}}
+    assert_receive {"inbox.updated",
+                    %{reason: "room.updated", room: %{id: ^id, policy: %{frozen: true}}}}
 
     upsert(k, group_body(%{"name" => nil}), 200)
     assert %{"changed" => ["name"], "name" => nil} = last_event(id, "room.updated").payload
@@ -183,7 +184,7 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
     assert %{actor_id: ^system, payload: %{"user_id" => ^new, "room_id" => ^id}} =
              last_event(id, "membership.joined")
 
-    assert_receive {"inbox.updated", %{reason: "member.added"}}
+    assert_receive {"inbox.updated", %{reason: "membership.joined"}}
 
     assert [_] = sync_rows(new, id, "membership.joined")
     assert [_ | _] = sync_rows(root, id, "room.head")

@@ -38,24 +38,14 @@ defmodule NaradaWeb.PresenceChannelTest do
     assert %{"code" => "forbidden"} = wire(error)
   end
 
-  test "join validates device activity and returns intent plus filtered offline state", context do
+  test "join validates activity and returns intent plus filtered offline state", context do
     stranger_id = Ecto.UUID.generate()
-
-    assert {:error, device_error} =
-             subscribe_and_join(
-               context.viewer_socket,
-               "presence:#{context.viewer_id}",
-               %{"device_id" => "", "activity" => "active"}
-             )
-
-    assert %{"code" => "invalid_request", "details" => %{"reason" => "invalid_device_id"}} =
-             wire(device_error)
 
     assert {:error, activity_error} =
              subscribe_and_join(
                context.viewer_socket,
                "presence:#{context.viewer_id}",
-               %{"device_id" => Ecto.UUID.generate(), "activity" => "busy"}
+               %{"activity" => "busy"}
              )
 
     assert %{"details" => %{"reason" => "invalid_activity"}} = wire(activity_error)
@@ -231,9 +221,65 @@ defmodule NaradaWeb.PresenceChannelTest do
     assert_push "presence.updated", %{user_id: ^peer_id, status: "online"}, 5_000
   end
 
+  test "a supplied device_id is ignored and the ticket's device is tracked", context do
+    {:ok, _reply, socket} =
+      subscribe_and_join(
+        context.viewer_socket,
+        "presence:#{context.viewer_id}",
+        join_payload(%{"device_id" => "claimed-device"})
+      )
+
+    ticket_device = socket.assigns.device_id
+    refute ticket_device == "claimed-device"
+    :sys.get_state(socket.channel_pid)
+
+    assert %{metas: [%{device_id: ^ticket_device}]} =
+             NaradaWeb.Presence.list(Narada.Presence.device_topic())[context.viewer_id]
+  end
+
+  test "watch is ignored on join", context do
+    assert {:ok, reply, _socket} =
+             subscribe_and_join(
+               context.viewer_socket,
+               "presence:#{context.viewer_id}",
+               join_payload(%{"watch" => [context.peer_id]})
+             )
+
+    assert reply.users == %{}
+  end
+
+  test "events with a wrong payload type and unknown events get invalid_request", context do
+    {:ok, _reply, socket} =
+      subscribe_and_join(
+        context.viewer_socket,
+        "presence:#{context.viewer_id}",
+        join_payload()
+      )
+
+    ref = push(socket, "intent:set", %{"intent" => "dnd", "version" => "0"})
+    assert_reply ref, :error, error
+    assert %{"details" => %{"reason" => "invalid_version"}} = wire(error)
+
+    ref = push(socket, "intent:set", %{"intent" => "busy", "version" => 0})
+    assert_reply ref, :error, error
+    assert %{"details" => %{"reason" => "invalid_intent"}} = wire(error)
+
+    ref = push(socket, "no:such", %{})
+    assert_reply ref, :error, error
+
+    assert %{"code" => "invalid_request", "details" => %{"reason" => "unknown_event"}} =
+             wire(error)
+
+    ref = push(socket, "query", "nope")
+    assert_reply ref, :error, error
+
+    assert %{"code" => "invalid_request", "details" => %{"reason" => "invalid_payload"}} =
+             wire(error)
+  end
+
   defp join_payload(overrides \\ %{}) do
     Map.merge(
-      %{"device_id" => Ecto.UUID.generate(), "activity" => "active", "user_ids" => []},
+      %{"activity" => "active", "user_ids" => []},
       overrides
     )
   end

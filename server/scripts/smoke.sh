@@ -205,18 +205,21 @@ expect_json '[.data[].sequence] as $s | $s == [range($s[0]; $s[0] + ($s | length
 
 # --- 6. websocket --------------------------------------------------------------------
 
-step "6. bob joins the room channel and receives alice's message"
+step "6. bob joins the room and inbox channels and receives alice's message"
 req POST /api/v1/socket-ticket "$BOB_TOKEN" "$(jq -nc --arg d "$BOB_DEVICE" '{device_id: $d}')"
 expect_status 200
 TICKET=$(field .data.ticket)
+BOB_USER_ID=$(field .data.user_id)
 ENC=$(printf %s "$TICKET" | basenc --base64url | tr -d '=\n')
 
 JOIN=$(jq -nc --arg t "room:$ROOM" '["1", "1", $t, "phx_join", {}]')
+JOIN_INBOX=$(jq -nc --arg t "inbox:$BOB_USER_ID" '["2", "2", $t, "phx_join", {}]')
 WS_OUT="$WORK/ws.out"
 WS_ERR="$WORK/ws.err"
 : >"$WS_OUT"
 (
   printf '%s\n' "$JOIN"
+  printf '%s\n' "$JOIN_INBOX"
   sleep 12
 ) | timeout 20 websocat -t -E \
   -H "Sec-WebSocket-Protocol: phoenix, base64url.bearer.phx.$ENC" \
@@ -233,13 +236,43 @@ wait_for_frame() {
   return 1
 }
 
-wait_for_frame '.[3] == "phx_reply" and .[4].status == "ok"' \
-  || fail "the join was not acknowledged. websocat said: $(head -c 500 "$WS_ERR"); frames: $(head -c 500 "$WS_OUT")"
+wait_for_frame '.[3] == "phx_reply" and .[2] == "room:'"$ROOM"'" and .[4].status == "ok"' \
+  || fail "the room join was not acknowledged. websocat said: $(head -c 500 "$WS_ERR"); frames: $(head -c 500 "$WS_OUT")"
+wait_for_frame '.[3] == "phx_reply" and .[2] == "inbox:'"$BOB_USER_ID"'" and .[4].status == "ok"' \
+  || fail "the inbox join was not acknowledged. frames: $(head -c 500 "$WS_OUT")"
 
 send_text "over the socket"
 wait_for_frame '.[3] == "room.event"' \
   || fail "no room.event frame arrived. frames: $(head -c 800 "$WS_OUT")"
+wait_for_frame '.[3] == "inbox.updated" and .[4].reason == "message.created" and .[4].room.id == "'"$ROOM"'"' \
+  || fail "no inbox.updated frame arrived. frames: $(head -c 800 "$WS_OUT")"
 kill "$WS_PID" 2>/dev/null || true
+WS_PID=
+
+step "6b. a connect without vsn=2.0.0 is refused"
+if (sleep 1) | timeout 10 websocat -t -E \
+  -H "Sec-WebSocket-Protocol: phoenix, base64url.bearer.phx.$ENC" \
+  "$NARADA_WS_URL/socket/websocket?vsn=1.0.0" >"$WORK/v1.out" 2>"$WORK/v1.err"; then
+  fail "a connect with vsn=1.0.0 should be refused"
+fi
+
+step "6c. a frame above 262,144 bytes closes the socket"
+{
+  printf '%s\n' "$JOIN"
+  sleep 2
+  head -c 300000 /dev/zero | tr '\0' a \
+    | jq -Rsc --arg t "room:$ROOM" '["1", "3", $t, "message:send", {body: ., client_message_id: "smoke-too-large"}]'
+  sleep 15
+} | timeout 25 websocat -t -E -B 1000000 \
+  -H "Sec-WebSocket-Protocol: phoenix, base64url.bearer.phx.$ENC" \
+  "$NARADA_WS_URL/socket/websocket?vsn=2.0.0" >"$WORK/big.out" 2>"$WORK/big.err" &
+WS_PID=$!
+tries=0
+while kill -0 "$WS_PID" 2>/dev/null; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 100 ] || fail "the socket stayed open after a 300,000-byte frame"
+  sleep 0.1
+done
 WS_PID=
 
 # --- 7. attachments ------------------------------------------------------------------

@@ -7,6 +7,9 @@ defmodule NaradaWeb.RoomJSON do
   `%{room:, membership:, visible_last_message:, visible_unread_count:}`, with `room.members`
   preloaded.
 
+  `version` is the user's sync high water, read before the room data. A client replaces its
+  stored room only when `version` is at least the stored one.
+
   `high_water_sequence` is the ledger high water of the room (`left_sequence` for an ended
   epoch), the same meaning as in the join and read replies. `last_message_sequence` is the
   sequence of the last message the caller can see.
@@ -35,6 +38,7 @@ defmodule NaradaWeb.RoomJSON do
           notifications_muted: boolean(),
           archived: boolean(),
           hidden: boolean(),
+          version: non_neg_integer(),
           members: [MemberJSON.t()],
           policy: map()
         }
@@ -44,6 +48,7 @@ defmodule NaradaWeb.RoomJSON do
           required(:membership) => %RoomMember{},
           required(:visible_last_message) => %Message{} | nil,
           required(:visible_unread_count) => non_neg_integer(),
+          required(:version) => non_neg_integer(),
           optional(atom()) => term()
         }
 
@@ -93,6 +98,7 @@ defmodule NaradaWeb.RoomJSON do
       notifications_muted: membership.notifications_muted,
       archived: not is_nil(membership.archived_at),
       hidden: not is_nil(membership.hidden_at),
+      version: row.version,
       members: Enum.map(room.members, &MemberJSON.member/1),
       policy: Policy.effective(room, membership)
     }

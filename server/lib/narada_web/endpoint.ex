@@ -12,8 +12,11 @@ defmodule NaradaWeb.Endpoint do
 
   socket "/socket", NaradaWeb.UserSocket,
     auth_token: true,
-    websocket: true,
-    longpoll: false
+    longpoll: false,
+    websocket: [
+      serializer: [{Phoenix.Socket.V2.JSONSerializer, "~> 2.0.0"}],
+      max_frame_size: 262_144
+    ]
 
   plug NaradaWeb.CORS
   plug Plug.RequestId

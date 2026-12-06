@@ -7,10 +7,11 @@ defmodule NaradaWeb.SyncJSON do
 
   alias NaradaWeb.RoomJSON
 
-  @type removal :: %{id: String.t(), reason: String.t()}
+  @type removal :: %{id: String.t(), reason: String.t(), version: non_neg_integer()}
 
-  @spec removal(%{id: String.t(), reason: String.t()}) :: removal()
-  def removal(%{id: id, reason: reason}), do: %{id: id, reason: reason}
+  @spec removal(%{id: String.t(), reason: String.t(), version: non_neg_integer()}) :: removal()
+  def removal(%{id: id, reason: reason, version: version}),
+    do: %{id: id, reason: reason, version: version}
 
   # `render/3` entry point.
   def show(%{result: result}) do
