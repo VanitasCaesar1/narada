@@ -88,7 +88,7 @@ defmodule NaradaWeb.WireShapesTest do
 
     http =
       api(u1)
-      |> post("/api/rooms/#{room.id}/read", %{"message_id" => theirs.id})
+      |> post("/api/v1/rooms/#{room.id}/read", %{"message_id" => theirs.id})
       |> assert_response(200, "ReadState")
 
     chan = reply!(socket1, "receipt:read", %{"message_id" => theirs.id})
@@ -184,14 +184,14 @@ defmodule NaradaWeb.WireShapesTest do
     assert_wire_timestamps(page, except: ["payload"])
   end
 
-  test "GET /api/rooms/:id, /api/inbox and /sync items validate against Room", ctx do
+  test "GET /api/v1/rooms/:id, /api/v1/inbox and /sync items validate against Room", ctx do
     %{u1: u1, u2: u2, room: room} = ctx
     {:ok, _} = Chat.send_message(room.id, u2, %{body: "inbox"})
 
-    shown = api(u1) |> get("/api/rooms/#{room.id}") |> assert_response(200, "Room")
+    shown = api(u1) |> get("/api/v1/rooms/#{room.id}") |> assert_response(200, "Room")
     assert shown["last_message_preview"] == "inbox"
 
-    [listed] = api(u1) |> get("/api/inbox") |> json_response(200) |> Map.fetch!("data")
+    [listed] = api(u1) |> get("/api/v1/inbox") |> json_response(200) |> Map.fetch!("data")
     assert assert_schema(listed, "Room") == shown
 
     sync = api(u1) |> get("/api/v1/sync") |> json_response(200)
@@ -231,7 +231,7 @@ defmodule NaradaWeb.WireShapesTest do
   end
 
   test "an error body validates against Error", ctx do
-    body = api(ctx.u1) |> get("/api/rooms/#{Ecto.UUID.generate()}") |> json_response(404)
+    body = api(ctx.u1) |> get("/api/v1/rooms/#{Ecto.UUID.generate()}") |> json_response(404)
     assert_schema(body["error"], "Error")
   end
 end

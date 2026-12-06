@@ -156,7 +156,11 @@ defmodule Narada.Presence do
 
   defp query_user_ids(_), do: {:error, :invalid_user_ids}
 
-  defp cast_user_ids(user_ids, reason) do
+  @doc """
+  Casts a list of user ids to lowercase UUID strings and removes duplicates: `{:ok, ids}`, or
+  `{:error, reason}` when one is malformed.
+  """
+  def cast_user_ids(user_ids, reason) do
     user_ids
     |> Enum.reduce_while({:ok, []}, fn user_id, {:ok, ids} ->
       case Ecto.UUID.cast(user_id) do

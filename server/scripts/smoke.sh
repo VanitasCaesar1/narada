@@ -128,6 +128,32 @@ jq -e --arg id "$MSG" '.data | map(.id) | index($id) != null' "$BODY" >/dev/null
 jq -e '.data | map(.body) | index("hello from alice") != null' "$BODY" >/dev/null \
   || fail "bob's history should carry the body"
 
+step "3b. room, preferences, inbox and user lookup"
+req GET "/api/v1/rooms/$ROOM" "$BOB_TOKEN"
+expect_status 200
+MEMBER_IDS=$(jq -r '[.data.members[].user_id] | join(",")' "$BODY")
+[ -n "$MEMBER_IDS" ] || fail "the room should list its members"
+
+req PATCH "/api/v1/rooms/$ROOM/me" "$BOB_TOKEN" '{"notifications_muted":true,"archived":true}'
+expect_status 200
+expect_json '.data == {notifications_muted: true, archived: true}' "both preferences should be set"
+
+req GET "/api/v1/inbox?archived=true" "$BOB_TOKEN"
+expect_status 200
+jq -e --arg id "$ROOM" '.data | map(.id) | index($id) != null' "$BODY" >/dev/null \
+  || fail "the archived inbox should list the room"
+
+req PATCH "/api/v1/rooms/$ROOM/me" "$BOB_TOKEN" '{"archived":false}'
+expect_status 200
+
+req PATCH "/api/v1/rooms/$ROOM/me" "$BOB_TOKEN" '{"archived":"true"}'
+expect_status 400
+expect_json '.error.details.reason == "invalid_preferences"' "a string boolean should be refused"
+
+req GET "/api/v1/users?ids=$MEMBER_IDS" "$BOB_TOKEN"
+expect_status 200
+expect_json '.data | length == 2' "bob should be able to look up both members"
+
 # --- 4. edit, reaction, stale revision -----------------------------------------------
 
 step "4. edit with expected_revision, reaction, stale revision"

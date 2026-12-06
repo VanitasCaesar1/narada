@@ -181,7 +181,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
     end
 
     test "401 unauthorized" do
-      body = build_conn() |> get("/api/inbox") |> json_response(401)
+      body = build_conn() |> get("/api/v1/inbox") |> json_response(401)
       assert_object(body, "unauthorized", 401, %{})
     end
 
@@ -201,7 +201,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
     end
 
     test "404 room_not_found", %{conn: conn} do
-      body = conn |> get("/api/rooms/#{Ecto.UUID.generate()}") |> json_response(404)
+      body = conn |> get("/api/v1/rooms/#{Ecto.UUID.generate()}") |> json_response(404)
       assert_object(body, "room_not_found", 404, %{})
     end
 
@@ -257,7 +257,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
       body =
         build_conn()
         |> put_req_header("authorization", "Bearer " <> token)
-        |> get("/api/inbox")
+        |> get("/api/v1/inbox")
 
       assert get_resp_header(body, "retry-after") == ["5"]
       assert_object(json_response(body, 503), "auth_unavailable", 503, %{})
@@ -275,7 +275,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
         |> put_req_header("content-type", "application/json")
 
       assert {400, _headers, body} =
-               assert_error_sent(400, fn -> post(conn, "/api/inbox", "{not json") end)
+               assert_error_sent(400, fn -> post(conn, "/api/v1/inbox", "{not json") end)
 
       assert_object(Jason.decode!(body), "invalid_request", 400, %{})
     end
@@ -284,7 +284,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
       conn = put_req_header(build_conn(), "content-type", "application/x-www-form-urlencoded")
 
       assert {415, _headers, body} =
-               assert_error_sent(415, fn -> post(conn, "/api/inbox", "a=b") end)
+               assert_error_sent(415, fn -> post(conn, "/api/v1/inbox", "a=b") end)
 
       assert_object(Jason.decode!(body), "unsupported_media_type", 415, %{})
     end
@@ -294,7 +294,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
       big = ~s({"a":") <> String.duplicate("x", 1_000_000) <> ~s("})
 
       assert {413, _headers, body} =
-               assert_error_sent(413, fn -> post(conn, "/api/inbox", big) end)
+               assert_error_sent(413, fn -> post(conn, "/api/v1/inbox", big) end)
 
       assert_object(Jason.decode!(body), "payload_too_large", 413, %{})
     end
@@ -315,7 +315,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
     test "a client that does not accept JSON gets not_acceptable" do
       conn = put_req_header(authed(Ecto.UUID.generate()), "accept", "text/html")
 
-      assert {406, _headers, body} = assert_error_sent(406, fn -> get(conn, "/api/inbox") end)
+      assert {406, _headers, body} = assert_error_sent(406, fn -> get(conn, "/api/v1/inbox") end)
       assert_object(Jason.decode!(body), "not_acceptable", 406, %{})
     end
 
@@ -376,25 +376,28 @@ defmodule NaradaWeb.ErrorCatalogTest do
     test "a non-member's read, send and member removal are room_not_found", ctx do
       conn = authed(ctx.stranger)
 
-      read = post(conn, "/api/rooms/#{ctx.room.id}/read", %{"message_id" => ctx.message.id})
+      read = post(conn, "/api/v1/rooms/#{ctx.room.id}/read", %{"message_id" => ctx.message.id})
       assert_object(json_response(read, 404), "room_not_found", 404, %{})
 
       send = post(conn, "/api/v1/rooms/#{ctx.room.id}/messages", %{"body" => "x"})
       assert_object(json_response(send, 404), "room_not_found", 404, %{})
 
-      remove = delete(conn, "/api/groups/#{ctx.room.id}/members/#{ctx.member}")
+      remove = delete(conn, "/api/v1/rooms/#{ctx.room.id}/members/#{ctx.member}")
       assert_object(json_response(remove, 404), "room_not_found", 404, %{})
     end
 
     test "a non-member removing a user who is not a member still gets room_not_found", ctx do
       remove =
-        delete(authed(ctx.stranger), "/api/groups/#{ctx.room.id}/members/#{Ecto.UUID.generate()}")
+        delete(
+          authed(ctx.stranger),
+          "/api/v1/rooms/#{ctx.room.id}/members/#{Ecto.UUID.generate()}"
+        )
 
       assert_object(json_response(remove, 404), "room_not_found", 404, %{})
     end
 
     test "a member removing a user who is not a member gets user_not_found", ctx do
-      remove = delete(authed(ctx.admin), "/api/groups/#{ctx.room.id}/members/#{ctx.stranger}")
+      remove = delete(authed(ctx.admin), "/api/v1/rooms/#{ctx.room.id}/members/#{ctx.stranger}")
       assert_object(json_response(remove, 404), "user_not_found", 404, %{})
     end
 
@@ -403,14 +406,18 @@ defmodule NaradaWeb.ErrorCatalogTest do
       {:ok, foreign} = Chat.send_message(other.id, ctx.admin, %{body: "elsewhere"})
 
       read =
-        post(authed(ctx.member), "/api/rooms/#{ctx.room.id}/read", %{"message_id" => foreign.id})
+        post(authed(ctx.member), "/api/v1/rooms/#{ctx.room.id}/read", %{
+          "message_id" => foreign.id
+        })
 
       assert_object(json_response(read, 404), "message_not_found", 404, %{})
     end
 
     test "a malformed or numeric body message_id is message_not_found, not a CastError", ctx do
       for bad <- ["not-a-uuid", 12_345, nil] do
-        read = post(authed(ctx.member), "/api/rooms/#{ctx.room.id}/read", %{"message_id" => bad})
+        read =
+          post(authed(ctx.member), "/api/v1/rooms/#{ctx.room.id}/read", %{"message_id" => bad})
+
         assert_object(json_response(read, 404), "message_not_found", 404, %{})
       end
     end
@@ -419,7 +426,7 @@ defmodule NaradaWeb.ErrorCatalogTest do
          ctx do
       assert {:error, :room_not_found} = Chat.remove_member("not-a-uuid", ctx.admin, ctx.member)
 
-      remove = delete(authed(ctx.admin), "/api/groups/not-a-uuid/members/#{ctx.member}")
+      remove = delete(authed(ctx.admin), "/api/v1/rooms/not-a-uuid/members/#{ctx.member}")
       assert_object(json_response(remove, 404), "room_not_found", 404, %{})
     end
   end

@@ -52,7 +52,7 @@ defmodule NaradaWeb.RoomControllerTest do
 
     response =
       conn
-      |> post("/api/rooms/#{room.id}/read", %{"message_id" => message.id})
+      |> post("/api/v1/rooms/#{room.id}/read", %{"message_id" => message.id})
       |> json_response(200)
 
     assert response == %{
@@ -105,7 +105,7 @@ defmodule NaradaWeb.RoomControllerTest do
   test "room show carries kind and policy, and no type or flat capability keys", context do
     %{conn: conn, room: room, user_id: user_id} = context
 
-    data = conn |> get("/api/rooms/#{room.id}") |> assert_response(200, "Room")
+    data = conn |> get("/api/v1/rooms/#{room.id}") |> assert_response(200, "Room")
 
     assert data["kind"] == "direct"
 
@@ -140,7 +140,7 @@ defmodule NaradaWeb.RoomControllerTest do
     |> Narada.Repo.update!()
 
     policy =
-      conn |> get("/api/rooms/#{room.id}") |> json_response(200) |> get_in(["data", "policy"])
+      conn |> get("/api/v1/rooms/#{room.id}") |> json_response(200) |> get_in(["data", "policy"])
 
     assert policy["frozen"] == true
     assert policy["send_blocked"] == true
@@ -149,7 +149,7 @@ defmodule NaradaWeb.RoomControllerTest do
     assert policy["permissions"]["edit_own"] == false
     assert policy["permissions"]["mute"] == true
 
-    [inbox_room] = conn |> get("/api/inbox") |> json_response(200) |> Map.fetch!("data")
+    [inbox_room] = conn |> get("/api/v1/inbox") |> json_response(200) |> Map.fetch!("data")
     assert inbox_room["kind"] == "direct"
     assert inbox_room["policy"] == policy
   end
@@ -176,7 +176,7 @@ defmodule NaradaWeb.RoomControllerTest do
 
     response =
       conn
-      |> post("/api/rooms/#{room.id}/read", %{"message_id" => message.id})
+      |> post("/api/v1/rooms/#{room.id}/read", %{"message_id" => message.id})
       |> json_response(404)
 
     assert response["error"]["code"] == "message_not_found"
@@ -185,7 +185,7 @@ defmodule NaradaWeb.RoomControllerTest do
   test "read endpoint requires authentication", %{room: room} do
     response =
       build_conn()
-      |> post("/api/rooms/#{room.id}/read", %{"message_id" => Ecto.UUID.generate()})
+      |> post("/api/v1/rooms/#{room.id}/read", %{"message_id" => Ecto.UUID.generate()})
       |> json_response(401)
 
     assert response["error"]["code"] == "unauthorized"

@@ -5,7 +5,7 @@ defmodule NaradaWeb.ReportController do
 
   action_fallback NaradaWeb.FallbackController
 
-  def create(conn, %{"id" => message_id} = params) do
+  def create(conn, %{"message_id" => message_id} = params) do
     user_id = conn.assigns.current_user_id
 
     with {:ok, report} <- Reports.report_message(message_id, user_id, params["reason"]) do

@@ -27,11 +27,9 @@ defmodule NaradaWeb.Admin.MemberController do
   end
 
   defp fetch_room(room_id) do
-    with {:ok, id} <- Ecto.UUID.cast(room_id),
-         %Chat.Room{} = room <- Chat.get_room(id) do
-      {:ok, room}
-    else
-      _ -> {:error, :room_not_found}
+    case Chat.get_room(room_id) do
+      %Chat.Room{} = room -> {:ok, room}
+      nil -> {:error, :room_not_found}
     end
   end
 

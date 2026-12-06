@@ -8,7 +8,7 @@ defmodule NaradaWeb.AttachmentController do
 
   plug NaradaWeb.Plugs.RateLimit, [action: :upload] when action in [:allocate]
 
-  def allocate(conn, %{"id" => room_id, "files" => files}) do
+  def allocate(conn, %{"room_id" => room_id, "files" => files}) do
     case Attachments.allocate(room_id, conn.assigns.current_user_id, files) do
       {:ok, sessions} ->
         conn
@@ -23,8 +23,8 @@ defmodule NaradaWeb.AttachmentController do
 
   def allocate(_conn, _params), do: {:error, :invalid_file_count}
 
-  def complete(conn, %{"id" => id}) do
-    case Attachments.complete(id, conn.assigns.current_user_id) do
+  def complete(conn, %{"upload_id" => upload_id}) do
+    case Attachments.complete(upload_id, conn.assigns.current_user_id) do
       {:ok, session} ->
         conn |> put_view(json: AttachmentJSON) |> render(:complete, session: session)
 
@@ -51,7 +51,7 @@ defmodule NaradaWeb.AttachmentController do
     end
   end
 
-  def download(conn, %{"id" => attachment_id}) do
+  def download(conn, %{"attachment_id" => attachment_id}) do
     case Attachments.authorize_download(attachment_id, conn.assigns.current_user_id) do
       {:ok, download} ->
         conn |> put_view(json: AttachmentJSON) |> render(:link, download: download)
@@ -61,7 +61,7 @@ defmodule NaradaWeb.AttachmentController do
     end
   end
 
-  def delete(conn, %{"id" => attachment_id}) do
+  def delete(conn, %{"attachment_id" => attachment_id}) do
     case Attachments.delete_attachment(attachment_id, conn.assigns.current_user_id) do
       {:ok, %{deletion_state: "deletion_pending"} = result} ->
         conn

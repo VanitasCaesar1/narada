@@ -129,9 +129,19 @@ defmodule NaradaWeb.RoomJSON do
     }
   end
 
+  @doc "The caller's own inbox preferences, the `MemberPreferences` shape."
+  @spec member_preferences(%RoomMember{}) :: %{
+          notifications_muted: boolean(),
+          archived: boolean()
+        }
+  def member_preferences(%RoomMember{} = member) do
+    %{notifications_muted: member.notifications_muted, archived: not is_nil(member.archived_at)}
+  end
+
   # `render/3` entry points. A response body is `{"data": <shape>}`.
 
   def index(%{rooms: rows}), do: %{data: Enum.map(rows, &room/1)}
   def show(%{row: row}), do: %{data: room(row)}
   def read(%{state: state}), do: %{data: read_state(state)}
+  def preferences(%{member: member}), do: %{data: member_preferences(member)}
 end

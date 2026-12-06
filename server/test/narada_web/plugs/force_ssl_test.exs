@@ -8,19 +8,19 @@ defmodule NaradaWeb.Plugs.ForceSSLTest do
   defp run(conn, enabled), do: ForceSSL.call(conn, ForceSSL.init(enabled: enabled))
 
   test "redirects plain HTTP to HTTPS when on" do
-    conn = run(conn(:get, "/api/inbox?x=1"), true)
+    conn = run(conn(:get, "/api/v1/inbox?x=1"), true)
 
     assert conn.halted
     assert conn.status == 301
 
     assert Plug.Conn.get_resp_header(conn, "location") == [
-             "https://www.example.com/api/inbox?x=1"
+             "https://www.example.com/api/v1/inbox?x=1"
            ]
   end
 
   test "passes a request through and sets HSTS when it arrived over HTTPS via the proxy header" do
     conn =
-      conn(:get, "/api/inbox")
+      conn(:get, "/api/v1/inbox")
       |> Plug.Conn.put_req_header("x-forwarded-proto", "https")
       |> run(true)
 
@@ -37,7 +37,7 @@ defmodule NaradaWeb.Plugs.ForceSSLTest do
   end
 
   test "passes plain HTTP through when off" do
-    conn = run(conn(:get, "/api/inbox"), false)
+    conn = run(conn(:get, "/api/v1/inbox"), false)
 
     refute conn.halted
     assert conn.status == nil

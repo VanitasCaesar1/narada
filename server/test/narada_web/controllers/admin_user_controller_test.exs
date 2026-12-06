@@ -32,7 +32,7 @@ defmodule NaradaWeb.Admin.UserControllerTest do
     assert %{"error" => %{"code" => "account_suspended", "status" => 403}} =
              build_conn()
              |> put_req_header("authorization", "Bearer #{token}")
-             |> get("/api/inbox")
+             |> get("/api/v1/inbox")
              |> json_response(403)
   end
 
@@ -57,7 +57,7 @@ defmodule NaradaWeb.Admin.UserControllerTest do
     assert %{"data" => _} =
              build_conn()
              |> put_req_header("authorization", "Bearer #{token}")
-             |> get("/api/inbox")
+             |> get("/api/v1/inbox")
              |> json_response(200)
   end
 

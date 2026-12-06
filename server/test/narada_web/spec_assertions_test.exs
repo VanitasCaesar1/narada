@@ -4,7 +4,7 @@ defmodule NaradaWeb.SpecAssertionsTest do
   import NaradaWeb.SpecAssertions
 
   @components ~w(Error ErrorDetails Message Member Room Receipt Watermark ReadState Device
-                 Attachment Report RoomJoinReply RoomEvent Policy)
+                 Attachment Report RoomJoinReply RoomEvent Policy User MemberPreferences)
 
   test "every component builds into its own validator key" do
     assert component_names() == Enum.sort(@components)

@@ -368,7 +368,7 @@ defmodule Narada.ChatTest do
     assert peer.avatar_url == "https://b.test/b.png"
   end
 
-  test "resolve_room accepts dm external_key without CastError", %{u1: u1, u2: u2} do
+  test "get_room takes only a lowercase UUID, never an external_key", %{u1: u1, u2: u2} do
     key = "dm-#{u1}-#{u2}"
 
     dm =
@@ -378,10 +378,38 @@ defmodule Narada.ChatTest do
         %{external_key: key}
       )
 
-    assert %Narada.Chat.Room{id: id} = Chat.resolve_room(key)
-    assert id == dm.id
-    assert Chat.resolve_room(dm.id).id == dm.id
-    assert Chat.resolve_room("dm-missing-key") == nil
+    assert Chat.get_room(dm.id).id == dm.id
+    assert Chat.get_room(key) == nil
+    assert Chat.get_room(String.upcase(dm.id)) == nil
+    assert Chat.get_room(nil) == nil
+    assert Chat.get_room(123) == nil
+    assert Chat.get_room(Ecto.UUID.generate()) == nil
+  end
+
+  test "update_member_preferences changes nothing when one action is not permitted", %{
+    room: room,
+    u1: u1
+  } do
+    put_policy_overrides(%{"direct" => %{"member" => %{"archive" => false}}})
+
+    assert {:error, :not_permitted} =
+             Chat.update_member_preferences(room.id, u1, %{
+               notifications_muted: true,
+               archived: true
+             })
+
+    member = Chat.get_member(room.id, u1)
+    refute member.notifications_muted
+    assert is_nil(member.archived_at)
+
+    assert {:ok, %{notifications_muted: true}} =
+             Chat.update_member_preferences(room.id, u1, %{notifications_muted: true})
+
+    assert {:error, :room_not_found} =
+             Chat.update_member_preferences("not-a-uuid", u1, %{archived: true})
+
+    assert {:error, :not_member} =
+             Chat.update_member_preferences(room.id, Ecto.UUID.generate(), %{archived: true})
   end
 
   test "hide_room is per-member; blocked when the profile lacks it; peer message unhides", %{
@@ -417,7 +445,7 @@ defmodule Narada.ChatTest do
     frozen_room = freeze_room!(frozen_room)
     assert {:ok, _} = Chat.set_archived(frozen_room.id, u1, true)
     refute Enum.any?(Chat.list_inbox(u1), &(&1.room.id == frozen_room.id))
-    assert Enum.any?(Chat.list_archived(u1), &(&1.room.id == frozen_room.id))
+    assert Enum.any?(Chat.list_inbox(u1, archived: true), &(&1.room.id == frozen_room.id))
     assert Enum.any?(Chat.list_inbox(u2), &(&1.room.id == frozen_room.id))
     assert {:ok, _} = Chat.set_archived(frozen_room.id, u1, false)
     assert Enum.any?(Chat.list_inbox(u1), &(&1.room.id == frozen_room.id))
@@ -435,15 +463,15 @@ defmodule Narada.ChatTest do
 
     assert {:ok, _} = Chat.set_archived(dm.id, u1, true)
     refute Enum.any?(Chat.list_inbox(u1), &(&1.room.id == dm.id))
-    assert Enum.any?(Chat.list_archived(u1), &(&1.room.id == dm.id))
+    assert Enum.any?(Chat.list_inbox(u1, archived: true), &(&1.room.id == dm.id))
 
     assert {:ok, _} = Chat.send_message(dm.id, u2, %{body: "still archived"})
     refute Enum.any?(Chat.list_inbox(u1), &(&1.room.id == dm.id))
-    assert Enum.any?(Chat.list_archived(u1), &(&1.room.id == dm.id))
+    assert Enum.any?(Chat.list_inbox(u1, archived: true), &(&1.room.id == dm.id))
 
     assert {:ok, _} = Chat.set_archived(dm.id, u1, false)
     assert Enum.any?(Chat.list_inbox(u1), &(&1.room.id == dm.id))
-    refute Enum.any?(Chat.list_archived(u1), &(&1.room.id == dm.id))
+    refute Enum.any?(Chat.list_inbox(u1, archived: true), &(&1.room.id == dm.id))
   end
 
   test "a profile without the permission refuses edit, delete, hide, react and mute", %{

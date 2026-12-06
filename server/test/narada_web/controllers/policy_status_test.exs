@@ -88,16 +88,16 @@ defmodule NaradaWeb.PolicyStatusTest do
 
       assert %{"data" => %{"notifications_muted" => true}} =
                conn
-               |> patch("/api/rooms/#{room.id}/mute", %{"muted" => true})
+               |> patch("/api/v1/rooms/#{room.id}/me", %{"notifications_muted" => true})
                |> json_response(200)
 
       assert %{"data" => %{"archived" => true}} =
                conn
-               |> patch("/api/rooms/#{room.id}/archive", %{"archived" => true})
+               |> patch("/api/v1/rooms/#{room.id}/me", %{"archived" => true})
                |> json_response(200)
 
       assert %{"data" => %{"hidden" => true}} =
-               conn |> delete("/api/rooms/#{room.id}") |> json_response(200)
+               conn |> post("/api/v1/rooms/#{room.id}/hide") |> json_response(200)
 
       %{conn: conn, room: room} = scenario(nil)
 
@@ -106,16 +106,16 @@ defmodule NaradaWeb.PolicyStatusTest do
       })
 
       assert_forbidden(
-        patch(conn, "/api/rooms/#{room.id}/mute", %{"muted" => true}),
+        patch(conn, "/api/v1/rooms/#{room.id}/me", %{"notifications_muted" => true}),
         "not_permitted"
       )
 
       assert_forbidden(
-        patch(conn, "/api/rooms/#{room.id}/archive", %{"archived" => true}),
+        patch(conn, "/api/v1/rooms/#{room.id}/me", %{"archived" => true}),
         "not_permitted"
       )
 
-      assert_forbidden(delete(conn, "/api/rooms/#{room.id}"), "not_permitted")
+      assert_forbidden(post(conn, "/api/v1/rooms/#{room.id}/hide"), "not_permitted")
     end
   end
 
@@ -127,20 +127,19 @@ defmodule NaradaWeb.PolicyStatusTest do
       room = group_room_fixture(admin, [member, other])
 
       assert_forbidden(
-        delete(authed(member), "/api/groups/#{room.id}/members/#{other}"),
+        delete(authed(member), "/api/v1/rooms/#{room.id}/members/#{other}"),
         "not_permitted"
       )
 
       assert_status(
-        delete(authed(Ecto.UUID.generate()), "/api/groups/#{room.id}/members/#{other}"),
+        delete(authed(Ecto.UUID.generate()), "/api/v1/rooms/#{room.id}/members/#{other}"),
         404,
         "room_not_found"
       )
 
-      assert %{"ok" => true} =
-               authed(admin)
-               |> delete("/api/groups/#{room.id}/members/#{other}")
-               |> json_response(200)
+      assert authed(admin)
+             |> delete("/api/v1/rooms/#{room.id}/members/#{other}")
+             |> response(204) == ""
     end
 
     test "a direct room is 409 direct_members_fixed ahead of Policy" do
@@ -150,7 +149,7 @@ defmodule NaradaWeb.PolicyStatusTest do
 
       assert %{"error" => %{"code" => "direct_members_fixed"}} =
                authed(user)
-               |> delete("/api/groups/#{room.id}/members/#{peer}")
+               |> delete("/api/v1/rooms/#{room.id}/members/#{peer}")
                |> json_response(409)
     end
   end

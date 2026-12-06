@@ -444,3 +444,26 @@ components:
           type: string
           format: date-time
           pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+    User:
+      type: object
+      description: "A user another client may look up: the caller, the system user, or anyone who shares or shared a room with the caller."
+      required: [user_id, subject, display_name, avatar_url]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        subject:
+          type: string
+        display_name:
+          type: [string, "null"]
+        avatar_url:
+          type: [string, "null"]
+    MemberPreferences:
+      type: object
+      description: "The caller's own inbox preferences for one room. A `PATCH` body holds one or both booleans; the response holds both."
+      required: [notifications_muted, archived]
+      properties:
+        notifications_muted:
+          type: boolean
+        archived:
+          type: boolean

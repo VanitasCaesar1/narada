@@ -27,42 +27,35 @@ defmodule NaradaWeb.Router do
 
   get "/health", NaradaWeb.HealthController, :show
 
-  scope "/api", NaradaWeb do
-    pipe_through :api
-
-    get "/inbox", RoomController, :inbox
-    get "/inbox/archived", RoomController, :archived
-    get "/rooms/:id", RoomController, :show
-    post "/rooms/:id/messages", RoomController, :send_message
-    post "/rooms/:id/read", RoomController, :read
-    patch "/rooms/:id/mute", RoomController, :mute
-    patch "/rooms/:id/archive", RoomController, :archive
-    delete "/rooms/:id", RoomController, :hide
-    delete "/groups/:id/members/:user_id", GroupController, :remove_member
-    post "/messages/:id/report", ReportController, :create
-  end
-
   scope "/api/v1", NaradaWeb do
     pipe_through :api
 
     post "/socket-ticket", SocketTicketController, :create
-    post "/rooms/:id/messages", RoomController, :send_message
-    get "/rooms/:id/history", RoomController, :history
-    get "/rooms/:id/events", RoomController, :replay
-    patch "/rooms/:id/messages/:message_id", RoomController, :edit_message
-    delete "/rooms/:id/messages/:message_id", RoomController, :delete_message
-    put "/rooms/:id/messages/:message_id/reaction", RoomController, :set_reaction
+    get "/inbox", RoomController, :inbox
+    get "/rooms/:room_id", RoomController, :show
+    patch "/rooms/:room_id/me", RoomController, :update_me
+    post "/rooms/:room_id/hide", RoomController, :hide
+    post "/rooms/:room_id/read", RoomController, :read
+    delete "/rooms/:room_id/members/:user_id", MemberController, :delete
+    post "/rooms/:room_id/messages", RoomController, :send_message
+    get "/rooms/:room_id/history", RoomController, :history
+    get "/rooms/:room_id/events", RoomController, :replay
+    get "/rooms/:room_id/search", RoomController, :search_v1
+    patch "/rooms/:room_id/messages/:message_id", RoomController, :edit_message
+    delete "/rooms/:room_id/messages/:message_id", RoomController, :delete_message
+    put "/rooms/:room_id/messages/:message_id/reaction", RoomController, :set_reaction
+    post "/messages/:message_id/reports", ReportController, :create
+    get "/users", UserController, :index
     get "/sync", SyncController, :show
     put "/devices/current", DeviceController, :register
     get "/devices", DeviceController, :index
     delete "/devices/current", DeviceController, :revoke
     patch "/devices/current/checkpoints", DeviceController, :checkpoint
-    post "/rooms/:id/uploads", AttachmentController, :allocate
-    post "/uploads/:id/complete", AttachmentController, :complete
+    post "/rooms/:room_id/uploads", AttachmentController, :allocate
+    post "/uploads/:upload_id/complete", AttachmentController, :complete
     post "/messages/:message_id/attachments", AttachmentController, :attach
-    get "/attachments/:id/download", AttachmentController, :download
-    delete "/attachments/:id", AttachmentController, :delete
-    get "/rooms/:id/search", RoomController, :search_v1
+    get "/attachments/:attachment_id/download", AttachmentController, :download
+    delete "/attachments/:attachment_id", AttachmentController, :delete
   end
 
   scope "/admin/v1", NaradaWeb.Admin do

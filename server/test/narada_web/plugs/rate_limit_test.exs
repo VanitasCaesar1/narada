@@ -59,19 +59,21 @@ defmodule NaradaWeb.Plugs.RateLimitTest do
       %{conn: conn, room: room, user_id: user_id}
     end
 
-    test "send is limited on both paths and an edit does not count against it", ctx do
+    test "send is limited and an edit does not count against it", ctx do
       %{conn: conn, room: room, user_id: user_id} = ctx
       exhaust(user_id, :send)
       message_id = Ecto.UUID.generate()
 
-      for path <- ["/api/v1/rooms/#{room.id}/messages", "/api/rooms/#{room.id}/messages"] do
-        sent = post(conn, path, %{"body" => "x", "client_message_id" => Ecto.UUID.generate()})
+      sent =
+        post(conn, "/api/v1/rooms/#{room.id}/messages", %{
+          "body" => "x",
+          "client_message_id" => Ecto.UUID.generate()
+        })
 
-        assert %{"error" => %{"code" => "rate_limited", "details" => %{"retry_after" => seconds}}} =
-                 json_response(sent, 429)
+      assert %{"error" => %{"code" => "rate_limited", "details" => %{"retry_after" => seconds}}} =
+               json_response(sent, 429)
 
-        assert get_resp_header(sent, "retry-after") == [Integer.to_string(seconds)]
-      end
+      assert get_resp_header(sent, "retry-after") == [Integer.to_string(seconds)]
 
       edited = patch(conn, "/api/v1/rooms/#{room.id}/messages/#{message_id}", %{"body" => "y"})
       refute edited.status == 429

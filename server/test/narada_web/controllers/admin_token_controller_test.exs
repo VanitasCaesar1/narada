@@ -75,7 +75,7 @@ defmodule NaradaWeb.Admin.TokenControllerTest do
     inbox =
       build_conn()
       |> put_req_header("authorization", "Bearer #{token}")
-      |> get("/api/inbox")
+      |> get("/api/v1/inbox")
 
     assert %{"data" => _} = json_response(inbox, 200)
     assert %Narada.Accounts.User{id: ^user_id} = Narada.Accounts.get_user(user_id)

@@ -3,7 +3,7 @@ defmodule NaradaWeb.AuthConnTest do
   alias Narada.TestToken
 
   test "REST 401 without token", %{conn: conn} do
-    conn = get(conn, "/api/inbox")
+    conn = get(conn, "/api/v1/inbox")
     assert json_response(conn, 401)
   end
 
@@ -13,7 +13,7 @@ defmodule NaradaWeb.AuthConnTest do
     conn =
       conn
       |> put_req_header("authorization", "Bearer #{token}")
-      |> get("/api/inbox")
+      |> get("/api/v1/inbox")
 
     assert %{"data" => _} = json_response(conn, 200)
   end
@@ -26,7 +26,7 @@ defmodule NaradaWeb.AuthConnTest do
     conn =
       conn
       |> put_req_header("authorization", "Bearer #{token}")
-      |> get("/api/inbox")
+      |> get("/api/v1/inbox")
 
     assert %{"error" => %{"code" => "account_suspended", "status" => 403}} =
              json_response(conn, 403)
@@ -41,7 +41,7 @@ defmodule NaradaWeb.AuthConnTest do
     conn =
       conn
       |> put_req_header("authorization", "Bearer #{token}")
-      |> get("/api/inbox")
+      |> get("/api/v1/inbox")
 
     assert %{"data" => _} = json_response(conn, 200)
   end

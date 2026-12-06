@@ -12,7 +12,7 @@ defmodule NaradaWeb.NonUuidSubjectTest do
 
     authed = fn -> put_req_header(build_conn(), "authorization", "Bearer #{token}") end
 
-    assert %{"data" => _} = authed.() |> get("/api/inbox") |> json_response(200)
+    assert %{"data" => _} = authed.() |> get("/api/v1/inbox") |> json_response(200)
 
     %{"data" => %{"id" => device}} =
       authed.()

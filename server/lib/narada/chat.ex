@@ -21,7 +21,7 @@ defmodule Narada.Chat do
   }
 
   alias Narada.{Accounts, Ledger, Policy, Presence, Push, Sync}
-  alias NaradaWeb.{MemberJSON, ReceiptJSON, RoomJSON}
+  alias NaradaWeb.{MemberJSON, Params, ReceiptJSON, RoomJSON}
   alias Phoenix.PubSub
 
   @max_members 100
@@ -534,25 +534,44 @@ defmodule Narada.Chat do
     end
   end
 
-  def get_room(id), do: Repo.get(Room, id) |> maybe_preload()
-  def get_room_by_external_key(key), do: Repo.get_by(Room, external_key: key) |> maybe_preload()
-
-  @doc "Resolve by UUID id or external_key (e.g. dm-*, order-123)."
-  def resolve_room(id_or_key) when is_binary(id_or_key) do
-    # Repo.get(:binary_id, "dm-…") raises CastError — never try UUID dump for keys.
-    case Ecto.UUID.cast(id_or_key) do
-      {:ok, _} -> get_room(id_or_key) || get_room_by_external_key(id_or_key)
-      :error -> get_room_by_external_key(id_or_key)
-    end
+  @doc "The room with this id, or `nil` for an unknown id or anything that is not a lowercase UUID."
+  def get_room(id) do
+    if Params.uuid?(id), do: Repo.get(Room, id) |> maybe_preload()
   end
 
-  def resolve_room(_), do: nil
+  def get_room_by_external_key(key), do: Repo.get_by(Room, external_key: key) |> maybe_preload()
 
   def member?(room_id, user_id) do
     Repo.exists?(
       from m in RoomMember,
         where: m.room_id == ^room_id and m.user_id == ^user_id and is_nil(m.left_sequence)
     )
+  end
+
+  @doc """
+  The users the caller may look up among `ids`: the caller, the system user and every user who
+  shares a room with the caller in any membership epoch of either of them, with no requirement
+  that the epochs overlap. Other ids are left out, so an unknown and an unrelated id look the
+  same. `ids` must be valid UUIDs; the result is ordered like `ids`.
+  """
+  def list_related_users(caller_id, ids) when is_list(ids) do
+    ids = Enum.uniq(ids)
+    always = [caller_id, Accounts.system_user_id()]
+
+    related =
+      from(a in RoomMember,
+        join: b in RoomMember,
+        on: a.room_id == b.room_id,
+        where: a.user_id == ^caller_id and b.user_id in ^ids,
+        select: b.user_id,
+        distinct: true
+      )
+      |> Repo.all()
+
+    allowed = MapSet.new(related ++ always)
+    users = ids |> Enum.filter(&MapSet.member?(allowed, &1)) |> Accounts.users_by_ids()
+
+    for id <- ids, user = users[id], do: user
   end
 
   def get_member(room_id, user_id) do
@@ -966,24 +985,19 @@ defmodule Narada.Chat do
     end
   end
 
-  def list_inbox(user_id) do
-    from(r in Room,
-      join: m in RoomMember,
-      on: m.room_id == r.id and is_nil(m.left_sequence),
-      where: m.user_id == ^user_id and is_nil(m.hidden_at) and is_nil(m.archived_at),
-      # Don't reuse join `m` for preload — that only returns the viewer's row.
-      preload: [:members],
-      select: %{room: r, membership: m}
-    )
-    |> Repo.all()
-    |> sort_inbox_by_visible_activity()
-  end
+  @doc """
+  The caller's inbox rows, newest visible activity first. `archived: true` lists the archived
+  rooms instead of the others (default `false`); hidden rooms are never listed.
+  """
+  def list_inbox(user_id, opts \\ []) do
+    archived = Keyword.get(opts, :archived, false)
 
-  def list_archived(user_id) do
     from(r in Room,
       join: m in RoomMember,
       on: m.room_id == r.id and is_nil(m.left_sequence),
-      where: m.user_id == ^user_id and is_nil(m.hidden_at) and not is_nil(m.archived_at),
+      where: m.user_id == ^user_id and is_nil(m.hidden_at),
+      where: not is_nil(m.archived_at) == ^archived,
+      # Don't reuse join `m` for preload — that only returns the viewer's row.
       preload: [:members],
       select: %{room: r, membership: m}
     )
@@ -1093,30 +1107,75 @@ defmodule Narada.Chat do
   end
 
   @doc """
-  Archive / unarchive chat for this user only.
-  This is a per-member inbox preference. It does not change the room or the other
-  members' inboxes. Authorized with the `archive` action, outside the room lock.
+  Changes the caller's own inbox preferences: `prefs` holds `:notifications_muted` and/or
+  `:archived` (booleans). Every requested action is authorized first (`mute`, `archive`), then
+  all of them are applied in one transaction, each with its sync entry, and one `inbox.updated`
+  is sent: reason `archive.updated` when `:archived` is present, else `mute.updated`. If an
+  action is not permitted nothing changes. These only touch the caller's member row, so they
+  run without the room lock. Returns the updated member.
   """
-  def set_archived(room_id, user_id, archived) when is_boolean(archived) do
-    with {:ok, room, member} <- preference_context(room_id, user_id, :archive) do
-      attrs =
-        if archived do
-          %{archived_at: member.archived_at || DateTime.utc_now()}
-        else
-          %{archived_at: nil}
-        end
-
-      Repo.transaction(fn ->
-        updated = member |> RoomMember.changeset(attrs) |> Repo.update!()
-        {:ok, _} = Sync.append(Repo, user_id, room.id, "archive.updated")
-        updated
-      end)
-      |> tap(fn
-        {:ok, _} -> broadcast_inbox_update(user_id, room.id, "archive.updated")
-        _ -> :ok
-      end)
+  def update_member_preferences(room_id, user_id, prefs) when is_map(prefs) do
+    with %Room{} = room <- get_room(room_id) || {:error, :room_not_found},
+         %RoomMember{} = member <- get_member(room.id, user_id) || {:error, :not_member},
+         :ok <- authorize_preferences(room, member, prefs),
+         {:ok, updated} <-
+           Repo.transact(fn -> apply_preferences(room, member, prefs) end) do
+      broadcast_inbox_update(user_id, room.id, preference_reason(prefs))
+      {:ok, updated}
     end
   end
+
+  def set_archived(room_id, user_id, archived) when is_boolean(archived),
+    do: update_member_preferences(room_id, user_id, %{archived: archived})
+
+  def set_notifications_muted(room_id, user_id, muted) when is_boolean(muted),
+    do: update_member_preferences(room_id, user_id, %{notifications_muted: muted})
+
+  defp authorize_preferences(room, member, prefs) do
+    prefs
+    |> Map.keys()
+    |> Enum.map(fn
+      :notifications_muted -> :mute
+      :archived -> :archive
+    end)
+    |> Enum.reduce_while(:ok, fn action, :ok ->
+      case Policy.authorize(room, member, action) do
+        :ok -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp apply_preferences(room, member, prefs) do
+    with {:ok, member} <- apply_mute(room, member, prefs) do
+      apply_archive(room, member, prefs)
+    end
+  end
+
+  defp apply_mute(room, member, %{notifications_muted: muted}) do
+    with {:ok, updated} <-
+           member |> RoomMember.changeset(%{notifications_muted: muted}) |> Repo.update(),
+         {:ok, _entry} <- Sync.append(Repo, member.user_id, room.id, "mute.updated") do
+      {:ok, updated}
+    end
+  end
+
+  defp apply_mute(_room, member, _prefs), do: {:ok, member}
+
+  defp apply_archive(room, member, %{archived: archived}) do
+    archived_at = if archived, do: member.archived_at || DateTime.utc_now()
+
+    with {:ok, updated} <-
+           member |> RoomMember.changeset(%{archived_at: archived_at}) |> Repo.update(),
+         {:ok, _entry} <- Sync.append(Repo, member.user_id, room.id, "archive.updated") do
+      {:ok, updated}
+    end
+  end
+
+  defp apply_archive(_room, member, _prefs), do: {:ok, member}
+
+  defp preference_reason(%{archived: _}), do: "archive.updated"
+  defp preference_reason(_prefs), do: "mute.updated"
 
   @doc """
   Hide chat from this user's inbox only. Authorized with the
@@ -1146,7 +1205,7 @@ defmodule Narada.Chat do
   # preference action. These change only the caller's own member row, so they run
   # without the room lock.
   defp preference_context(room_id, user_id, action) do
-    with %Room{} = room <- resolve_room(room_id) || {:error, :room_not_found},
+    with %Room{} = room <- get_room(room_id) || {:error, :room_not_found},
          %RoomMember{} = member <- get_member(room.id, user_id) || {:error, :not_member},
          :ok <- Policy.authorize(room, member, action) do
       {:ok, room, member}
@@ -1439,24 +1498,6 @@ defmodule Narada.Chat do
     end
   end
 
-  def set_notifications_muted(room_id, user_id, muted) when is_boolean(muted) do
-    with {:ok, room, member} <- preference_context(room_id, user_id, :mute) do
-      Repo.transaction(fn ->
-        updated =
-          member
-          |> RoomMember.changeset(%{notifications_muted: muted})
-          |> Repo.update!()
-
-        {:ok, _} = Sync.append(Repo, user_id, room.id, "mute.updated")
-        updated
-      end)
-      |> tap(fn
-        {:ok, _} -> broadcast_inbox_update(user_id, room.id, "mute.updated")
-        _ -> :ok
-      end)
-    end
-  end
-
   def hide_message(message_id, user_id, expected_room_id) do
     with {:ok, message, room} <- mutation_context(message_id, user_id, expected_room_id) do
       %MessageHide{}
@@ -1575,7 +1616,7 @@ defmodule Narada.Chat do
   defp search_context(_room_id, _user_id, nil), do: {:ok, nil}
 
   defp search_context(room_id, user_id, message_id) do
-    with {:ok, id} <- Ecto.UUID.cast(message_id),
+    with {:ok, id} <- cast_id(message_id, :invalid_around_message),
          %Message{room_id: ^room_id, sequence: sequence} <- Repo.get(Message, id),
          {:ok, page} <- Ledger.history(room_id, user_id, around: sequence, limit: 21) do
       {:ok, Repo.preload(page.data, [:reactions, :receipts])}
@@ -1748,7 +1789,7 @@ defmodule Narada.Chat do
   # an unparsable, unknown, foreign or invisible message is `:message_not_found`.
   defp receipt_context(message_id, user_id, expected_room_id) do
     message =
-      with {:ok, id} <- Ecto.UUID.cast(message_id), do: Repo.get(Message, id)
+      with {:ok, id} <- cast_id(message_id, :message_not_found), do: Repo.get(Message, id)
 
     message = if match?(%Message{}, message), do: message
 
@@ -2189,10 +2230,7 @@ defmodule Narada.Chat do
   end
 
   defp cast_id(value, reason) do
-    case Ecto.UUID.cast(value) do
-      {:ok, id} -> {:ok, id}
-      :error -> {:error, reason}
-    end
+    if Params.uuid?(value), do: {:ok, value}, else: {:error, reason}
   end
 
   # Policy decides first (membership, frozen, send flags, the edit window); the message

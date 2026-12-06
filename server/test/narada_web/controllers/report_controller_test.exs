@@ -16,7 +16,7 @@ defmodule NaradaWeb.ReportControllerTest do
     member_conn =
       conn
       |> put_req_header("authorization", "Bearer #{TestToken.sign(member_id)}")
-      |> post("/api/messages/#{message.id}/report", %{"reason" => "abuse"})
+      |> post("/api/v1/messages/#{message.id}/reports", %{"reason" => "abuse"})
 
     report = assert_response(member_conn, 201, "Report")
     assert_wire_timestamps(report)
@@ -38,7 +38,7 @@ defmodule NaradaWeb.ReportControllerTest do
     outsider_conn =
       build_conn()
       |> put_req_header("authorization", "Bearer #{TestToken.sign(Ecto.UUID.generate())}")
-      |> post("/api/messages/#{message.id}/report", %{"reason" => "abuse"})
+      |> post("/api/v1/messages/#{message.id}/reports", %{"reason" => "abuse"})
 
     assert %{"error" => %{"code" => "message_not_found", "status" => 404}} =
              json_response(outsider_conn, 404)
@@ -48,7 +48,7 @@ defmodule NaradaWeb.ReportControllerTest do
     former_member_conn =
       build_conn()
       |> put_req_header("authorization", "Bearer #{TestToken.sign(member_id)}")
-      |> post("/api/messages/#{message.id}/report", %{"reason" => "abuse"})
+      |> post("/api/v1/messages/#{message.id}/reports", %{"reason" => "abuse"})
 
     assert %{"error" => %{"code" => "message_not_found", "status" => 404}} =
              json_response(former_member_conn, 404)

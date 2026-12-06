@@ -2,7 +2,7 @@ defmodule NaradaWeb.RoomController do
   use NaradaWeb, :controller
   alias Narada.Chat
   alias Narada.Ledger
-  alias NaradaWeb.{MessageJSON, RoomEventJSON, RoomJSON}
+  alias NaradaWeb.{MessageJSON, Params, RoomEventJSON, RoomJSON}
 
   action_fallback NaradaWeb.FallbackController
 
@@ -10,16 +10,18 @@ defmodule NaradaWeb.RoomController do
   plug NaradaWeb.Plugs.RateLimit, [action: :reaction] when action in [:set_reaction]
 
   def inbox(conn, _params) do
-    rows = Chat.list_inbox(conn.assigns.current_user_id)
-    conn |> put_view(json: RoomJSON) |> render(:index, rooms: rows)
+    with {:ok, archived} <-
+           Params.fetch(conn.query_params, "archived", :boolean,
+             source: :query,
+             default: false,
+             reason: :invalid_filter
+           ) do
+      rows = Chat.list_inbox(conn.assigns.current_user_id, archived: archived)
+      conn |> put_view(json: RoomJSON) |> render(:index, rooms: rows)
+    end
   end
 
-  def archived(conn, _params) do
-    rows = Chat.list_archived(conn.assigns.current_user_id)
-    conn |> put_view(json: RoomJSON) |> render(:index, rooms: rows)
-  end
-
-  def show(conn, %{"id" => id}) do
+  def show(conn, %{"room_id" => id}) do
     user_id = conn.assigns.current_user_id
 
     with {:ok, room} <- fetch_room(id),
@@ -29,7 +31,7 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def send_message(conn, %{"id" => id} = params) do
+  def send_message(conn, %{"room_id" => id} = params) do
     attrs =
       Map.take(params, ["body", "type", "custom", "silent", "reply_to_id", "client_message_id"])
 
@@ -42,7 +44,7 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def history(conn, %{"id" => id} = params) do
+  def history(conn, %{"room_id" => id} = params) do
     with {:ok, room} <- fetch_room(id),
          {:ok, opts} <- history_options(params),
          {:ok, page} <- Ledger.history(room.id, conn.assigns.current_user_id, opts) do
@@ -50,7 +52,7 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def replay(conn, %{"id" => id} = params) do
+  def replay(conn, %{"room_id" => id} = params) do
     with {:ok, room} <- fetch_room(id),
          {:ok, after_sequence} <- required_integer(params, "after_sequence", :invalid_cursor),
          {:ok, limit} <- optional_integer(params, "limit", :invalid_limit),
@@ -64,7 +66,7 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def edit_message(conn, %{"id" => id, "message_id" => message_id} = params) do
+  def edit_message(conn, %{"room_id" => id, "message_id" => message_id} = params) do
     with {:ok, room} <- fetch_room(id),
          {:ok, expected_revision} <- required_revision(params),
          {:ok, operation_id} <- required_uuid(params, "operation_id"),
@@ -82,7 +84,7 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def delete_message(conn, %{"id" => id, "message_id" => message_id} = params) do
+  def delete_message(conn, %{"room_id" => id, "message_id" => message_id} = params) do
     with {:ok, room} <- fetch_room(id),
          {:ok, expected_revision} <- required_revision(params),
          {:ok, operation_id} <- required_uuid(params, "operation_id"),
@@ -98,7 +100,7 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def set_reaction(conn, %{"id" => id, "message_id" => message_id} = params) do
+  def set_reaction(conn, %{"room_id" => id, "message_id" => message_id} = params) do
     with {:ok, room} <- fetch_room(id),
          {:ok, operation_id} <- required_uuid(params, "operation_id"),
          {:ok, emoji} <- required_emoji(params),
@@ -118,8 +120,14 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def read(conn, %{"id" => id} = params) do
-    message_id = params["message_id"]
+  def read(conn, %{"room_id" => id} = params) do
+    # The target message follows the path rule: missing, malformed or unknown is
+    # `message_not_found`, after the room and membership checks.
+    message_id =
+      case Params.fetch(params, "message_id", :uuid, required: true, reason: :message_not_found) do
+        {:ok, message_id} -> message_id
+        {:error, _reason} -> nil
+      end
 
     with {:ok, room} <- fetch_room(id),
          {:ok, receipt} <- Chat.mark_read(message_id, conn.assigns.current_user_id, room.id) do
@@ -128,7 +136,7 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def search_v1(conn, %{"id" => id} = params) do
+  def search_v1(conn, %{"room_id" => id} = params) do
     with {:ok, room} <- fetch_room(id),
          {:ok, limit} <- optional_integer(params, "limit", :invalid_limit),
          {:ok, page} <-
@@ -146,41 +154,55 @@ defmodule NaradaWeb.RoomController do
     end
   end
 
-  def mute(conn, %{"id" => id} = params) do
-    muted = params["muted"] == true or params["muted"] == "true"
+  @preference_keys %{
+    "notifications_muted" => :notifications_muted,
+    "archived" => :archived
+  }
 
-    with {:ok, room} <- fetch_room(id),
+  def update_me(conn, %{"room_id" => id}) do
+    with {:ok, prefs} <- preferences(conn.body_params),
+         {:ok, room} <- fetch_room(id),
          {:ok, member} <-
-           Chat.set_notifications_muted(room.id, conn.assigns.current_user_id, muted) do
-      json(conn, %{data: %{notifications_muted: member.notifications_muted}})
+           Chat.update_member_preferences(room.id, conn.assigns.current_user_id, prefs) do
+      conn |> put_view(json: RoomJSON) |> render(:preferences, member: member)
     end
   end
 
-  def archive(conn, %{"id" => id} = params) do
-    archived = params["archived"] == true or params["archived"] == "true"
-
-    with {:ok, member} <- Chat.set_archived(id, conn.assigns.current_user_id, archived) do
-      json(conn, %{data: %{archived: not is_nil(member.archived_at)}})
-    end
-  end
-
-  def hide(conn, %{"id" => id}) do
-    with {:ok, _} <- Chat.hide_room(id, conn.assigns.current_user_id) do
+  def hide(conn, %{"room_id" => id}) do
+    with {:ok, _member} <- Chat.hide_room(id, conn.assigns.current_user_id) do
       json(conn, %{data: %{hidden: true}})
     end
   end
 
+  # At least one known key, every value a JSON boolean.
+  defp preferences(body) do
+    keys = Map.keys(body)
+
+    if keys != [] and Enum.all?(keys, &is_map_key(@preference_keys, &1)) do
+      Enum.reduce_while(body, {:ok, %{}}, fn {key, _value}, {:ok, acc} ->
+        case Params.fetch(body, key, :boolean, required: true, reason: :invalid_preferences) do
+          {:ok, value} -> {:cont, {:ok, Map.put(acc, @preference_keys[key], value)}}
+          {:error, _reason} = error -> {:halt, error}
+        end
+      end)
+    else
+      {:error, :invalid_preferences}
+    end
+  end
+
   defp fetch_room(id) do
-    case Chat.resolve_room(id) do
+    case Chat.get_room(id) do
       nil -> {:error, :room_not_found}
       room -> {:ok, room}
     end
   end
 
+  # Only the `*_sequence` cursors exist; the short names are not aliases.
   defp history_options(params) do
-    with {:ok, before} <- cursor_alias(params, "before", "before_sequence"),
-         {:ok, after_sequence} <- cursor_alias(params, "after", "after_sequence"),
-         {:ok, around} <- cursor_alias(params, "around", "around_sequence"),
+    with :ok <- reject_cursor_aliases(params),
+         {:ok, before} <- optional_integer(params, "before_sequence", :invalid_cursor),
+         {:ok, after_sequence} <- optional_integer(params, "after_sequence", :invalid_cursor),
+         {:ok, around} <- optional_integer(params, "around_sequence", :invalid_cursor),
          {:ok, limit} <- optional_integer(params, "limit", :invalid_limit),
          {:ok, generation} <- optional_integer(params, "generation", :invalid_generation) do
       cursors =
@@ -192,6 +214,12 @@ defmodule NaradaWeb.RoomController do
         {:error, :invalid_cursor}
       end
     end
+  end
+
+  defp reject_cursor_aliases(params) do
+    if Enum.any?(~w(before after around), &Map.has_key?(params, &1)),
+      do: {:error, :invalid_cursor},
+      else: :ok
   end
 
   defp optional_integer(params, key, reason) do
@@ -214,17 +242,6 @@ defmodule NaradaWeb.RoomController do
     case required_integer(params, "expected_revision", :invalid_expected_revision) do
       {:ok, revision} when revision >= 1 -> {:ok, revision}
       _ -> {:error, :invalid_expected_revision}
-    end
-  end
-
-  defp cursor_alias(params, key, alias_key) do
-    with {:ok, value} <- optional_integer(params, key, :invalid_cursor),
-         {:ok, alias_value} <- optional_integer(params, alias_key, :invalid_cursor) do
-      cond do
-        is_nil(value) -> {:ok, alias_value}
-        is_nil(alias_value) or value == alias_value -> {:ok, value}
-        true -> {:error, :invalid_cursor}
-      end
     end
   end
 
