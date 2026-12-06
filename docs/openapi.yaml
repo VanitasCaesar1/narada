@@ -1226,7 +1226,7 @@ paths:
       tags:
       - Sync
       summary: Catch up on room changes
-      description: 'Without `cursor` it returns the caller''s current rooms (`full_resync: true`). With the `next_cursor` of a previous page it returns the rooms that changed since, and the rooms that left the inbox. Keep paging while `has_more` is true. A cursor the server cannot use is `sync_cursor_expired`: call again without one.'
+      description: 'Without `cursor` it starts a paged snapshot of the caller''s current rooms, ordered by room id (`full_resync: true` on every page). With the `next_cursor` of a previous page it returns the rooms that changed since, and the rooms that left the inbox. Keep paging while `has_more` is true. A cursor the server cannot use is `sync_cursor_expired`: call again without one.'
       parameters:
       - name: cursor
         in: query
@@ -2765,7 +2765,7 @@ components:
           minimum: 0
     SyncPage:
       type: object
-      description: "The body of `GET /sync`. A Log response: `next_cursor` is opaque and never null; keep paging while `has_more` is true. With `full_resync: true` the rooms are a snapshot of the caller's visible rooms (hidden memberships are left out); the client evicts rooms missing from the snapshot only after the last page. Every unusable cursor is `409 sync_cursor_expired`; call `/sync` again without a cursor."
+      description: "The body of `GET /sync`. A Log response: `next_cursor` is opaque and never null; keep paging while `has_more` is true. With `full_resync: true` the rooms are a paged snapshot of the caller's visible rooms, ordered by room id (hidden memberships are left out); a snapshot cursor is valid for one hour; the client evicts rooms missing from the snapshot only after the last page. Every unusable cursor is `409 sync_cursor_expired`; call `/sync` again without a cursor."
       required: [data, full_resync, next_cursor, has_more]
       properties:
         data:

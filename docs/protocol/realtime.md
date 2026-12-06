@@ -263,14 +263,19 @@ any later `inbox.updated` for that room whose `version` is not greater than the 
 
 1. Join `inbox:<user_id>`.
 2. Call `GET /api/v1/sync`. The first call has no cursor and returns the current rooms with
-   `full_resync: true`. Call it again with `next_cursor` while `has_more` is true.
+   `full_resync: true`. The snapshot is paged: rooms come in pages ordered by room id (`limit`
+   defaults to 100, at most 200), each with `full_resync: true`. Call it again with
+   `next_cursor` while `has_more` is true. The last page's `next_cursor` is an ordinary cursor
+   from the moment the snapshot began, so changes made while you paged arrive on the next call.
+   A room changed during paging can appear twice; its `version` makes the second copy safe.
 3. Apply `data.rooms` as replacements and `data.removals` as removals (with tombstones). Remove
    each message listed in `data.message_hides` from the cache. After
    the last page of a full resync, drop stored rooms that the snapshot did not list.
 4. Keep `next_cursor` for the next sync.
 5. For every open room, replay its events from the cursor.
 
-A cursor the server cannot use is `409 sync_cursor_expired` with empty `details`: expired,
+A snapshot cursor lives for one hour. A cursor the server cannot use is
+`409 sync_cursor_expired` with empty `details`: expired (a snapshot cursor after one hour),
 below the retained range, ahead of the server, signed with a rotated key, or issued to another
 user. Start again at step 2 without a cursor. An array-valued `cursor` is `invalid_request`.
 

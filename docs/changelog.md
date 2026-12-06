@@ -19,6 +19,10 @@ Additive changes inside v1.
   in sync order built from the `message.hidden` entries of the page. The room is still
   reported as changed. A second device removes the messages from its cache. Snapshot pages
   (`full_resync: true`) have `message_hides: []`.
+- The first `GET /sync`, without a cursor, is now paged: rooms come in pages ordered by room
+  id, `limit` applies (default 100, maximum 200), and `has_more` is true on every page but the
+  last. This stays inside the existing `SyncPage` contract, so it is not a level change; a
+  client that follows `next_cursor` while `has_more` is true already receives every room.
 
 ## Feature level 2
 

@@ -1,5 +1,6 @@
 defmodule NaradaWeb.PagingSyncTest do
   use NaradaWeb.ConnCase, async: true
+  import Ecto.Query
   alias Narada.Chat.MessageParams
   alias Narada.Chat.MessageParams.Send
 
@@ -416,6 +417,134 @@ defmodule NaradaWeb.PagingSyncTest do
                ctx
                |> checkpoint(%{"installation_id" => "unknown"})
                |> json_response(404)
+               |> Map.fetch!("error")
+    end
+  end
+
+  describe "paged first sync" do
+    defp sync(conn, params), do: conn |> get("/api/v1/sync", params) |> json_response(200)
+
+    defp snapshot_pages(conn, limit) do
+      Stream.unfold({:start, nil}, fn
+        :done ->
+          nil
+
+        {:start, _} ->
+          page = sync(conn, %{"limit" => limit})
+          {page, if(page["has_more"], do: page["next_cursor"], else: :done)}
+
+        cursor ->
+          page = sync(conn, %{"limit" => limit, "cursor" => cursor})
+          {page, if(page["has_more"], do: page["next_cursor"], else: :done)}
+      end)
+      |> Enum.to_list()
+    end
+
+    defp rooms_for(user_id, count) do
+      for _ <- 1..count, do: direct_room_fixture(user_id, Ecto.UUID.generate())
+    end
+
+    defp snapshot_token(payload, opts \\ []),
+      do: Phoenix.Token.sign(NaradaWeb.Endpoint, "user sync snapshot v1", payload, opts)
+
+    test "250 rooms at limit 100 come as 100, 100 and 50 without a gap or a repeat", ctx do
+      user_id = Ecto.UUID.generate()
+      rooms = rooms_for(user_id, 250)
+      conn = authorize(ctx.conn, user_id)
+
+      pages = snapshot_pages(conn, 100)
+
+      assert Enum.map(pages, &length(&1["data"]["rooms"])) == [100, 100, 50]
+      assert Enum.map(pages, & &1["has_more"]) == [true, true, false]
+
+      for page <- pages do
+        assert page["full_resync"] == true
+        assert page["data"]["removals"] == []
+        assert page["data"]["message_hides"] == []
+      end
+
+      ids = Enum.flat_map(pages, fn page -> Enum.map(page["data"]["rooms"], & &1["id"]) end)
+      assert ids == Enum.sort(ids)
+      assert Enum.sort(ids) == rooms |> Enum.map(& &1.id) |> Enum.sort()
+    end
+
+    test "a user with no rooms gets one empty page", ctx do
+      conn = authorize(ctx.conn, Ecto.UUID.generate())
+      assert [page] = snapshot_pages(conn, 100)
+      assert page["data"]["rooms"] == []
+      assert page["has_more"] == false and page["full_resync"] == true
+    end
+
+    test "exactly 100 rooms at limit 100 is one page", ctx do
+      user_id = Ecto.UUID.generate()
+      rooms_for(user_id, 100)
+      conn = authorize(ctx.conn, user_id)
+
+      assert [page] = snapshot_pages(conn, 100)
+      assert length(page["data"]["rooms"]) == 100
+      assert page["has_more"] == false
+    end
+
+    test "a room changed mid-snapshot is reported by the following incremental call", ctx do
+      user_id = Ecto.UUID.generate()
+      rooms = rooms_for(user_id, 3)
+      conn = authorize(ctx.conn, user_id)
+
+      first = sync(conn, %{"limit" => 2})
+      assert first["has_more"] == true
+
+      changed = hd(rooms)
+      {:ok, _} = Chat.send_message(changed.id, user_id, %Send{body: "during"})
+
+      last = sync(conn, %{"limit" => 2, "cursor" => first["next_cursor"]})
+      assert last["has_more"] == false
+
+      incremental = sync(conn, %{"cursor" => last["next_cursor"]})
+      assert incremental["full_resync"] == false
+      assert changed.id in Enum.map(incremental["data"]["rooms"], & &1["id"])
+    end
+
+    test "tampered, foreign, expired and above-high-water snapshot cursors are 409", ctx do
+      user_id = Ecto.UUID.generate()
+      rooms_for(user_id, 2)
+      conn = authorize(ctx.conn, user_id)
+      room_id = Ecto.UUID.generate()
+
+      cursors = [
+        tampered: snapshot_token({user_id, 0, room_id}) <> "x",
+        foreign: snapshot_token({Ecto.UUID.generate(), 0, room_id}),
+        expired:
+          snapshot_token({user_id, 0, room_id}, signed_at: System.system_time(:second) - 3601),
+        above_high_water: snapshot_token({user_id, 10_000, room_id})
+      ]
+
+      for {name, cursor} <- cursors do
+        assert %{"code" => "sync_cursor_expired", "status" => 409} =
+                 conn
+                 |> get("/api/v1/sync", %{"cursor" => cursor})
+                 |> json_response(409)
+                 |> Map.fetch!("error"),
+               "#{name}"
+      end
+    end
+
+    test "a snapshot cursor whose high water was pruned is 409", ctx do
+      user_id = Ecto.UUID.generate()
+      rooms_for(user_id, 2)
+      conn = authorize(ctx.conn, user_id)
+
+      first = sync(conn, %{"limit" => 1})
+      assert first["has_more"] == true
+
+      Repo.update_all(
+        from(state in Narada.Sync.UserSyncState, where: state.user_id == ^user_id),
+        set: [floor_sequence: 1_000, high_water_sequence: 2_000]
+      )
+
+      assert %{"code" => "sync_cursor_expired"} =
+               conn
+               |> get("/api/v1/sync", %{"cursor" => first["next_cursor"]})
+               |> json_response(409)
                |> Map.fetch!("error")
     end
   end

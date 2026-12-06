@@ -11,6 +11,8 @@ defmodule Narada.Sync do
   @max_limit 200
   @cursor_salt "user sync v1"
   @cursor_max_age 30 * 24 * 60 * 60
+  @snapshot_salt "user sync snapshot v1"
+  @snapshot_max_age 3600
 
   def append(repo, user_id, room_id, type, payload \\ %{}) do
     append_many(repo, [user_id], room_id, type, payload)
@@ -56,11 +58,55 @@ defmodule Narada.Sync do
     Map.new(user_ids, &{&1, Map.get(found, &1, 0)})
   end
 
-  def fetch(user_id, nil, _opts), do: full_snapshot(user_id)
+  @doc """
+  One page of the caller's sync stream. Without a cursor it starts a paged snapshot of the
+  visible rooms, ordered by room id; a snapshot cursor returns the next snapshot page and an
+  incremental cursor returns the changes since it. `opts[:limit]` defaults to 100 and is
+  capped at 200.
+  """
+  def fetch(user_id, nil, opts) do
+    %{^user_id => high_water} = versions([user_id])
+    snapshot_page(user_id, high_water, nil, opts)
+  end
 
   def fetch(user_id, cursor, opts) when is_binary(cursor) do
-    with {:ok, sequence} <- decode_cursor(cursor, user_id),
-         %{^user_id => version} <- versions([user_id]),
+    case decode_any_cursor(cursor, user_id) do
+      {:snapshot, high_water, last_room_id} ->
+        snapshot_page(user_id, high_water, last_room_id, opts)
+
+      {:incremental, sequence} ->
+        incremental_page(user_id, sequence, opts)
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  def fetch(_user_id, _cursor, _opts), do: {:error, :invalid_cursor}
+
+  @doc """
+  Classifies a cursor for `user_id`: `{:snapshot, high_water, last_room_id}`,
+  `{:incremental, sequence}` or `{:error, :sync_cursor_expired}` for a cursor that is
+  expired, tampered with, issued to another user or unknown.
+  """
+  def decode_any_cursor(cursor, user_id) do
+    case Phoenix.Token.verify(NaradaWeb.Endpoint, @snapshot_salt, cursor,
+           max_age: @snapshot_max_age
+         ) do
+      {:ok, {^user_id, high_water, last_room_id}}
+      when is_integer(high_water) and high_water >= 0 and is_binary(last_room_id) ->
+        {:snapshot, high_water, last_room_id}
+
+      _ ->
+        case decode_cursor(cursor, user_id) do
+          {:ok, sequence} -> {:incremental, sequence}
+          error -> error
+        end
+    end
+  end
+
+  defp incremental_page(user_id, sequence, opts) do
+    with %{^user_id => version} <- versions([user_id]),
          state <- state(user_id),
          :ok <- check_floor(sequence, state),
          true <- sequence <= state.high_water_sequence || {:error, :sync_cursor_expired} do
@@ -92,32 +138,48 @@ defmodule Narada.Sync do
     end
   end
 
-  def fetch(_user_id, _cursor, _opts), do: {:error, :invalid_cursor}
-
-  def full_snapshot(user_id) do
-    %{^user_id => version} = versions([user_id])
+  # `has_more` is true until the last page; its `next_cursor` is an incremental cursor at the
+  # high water read when the snapshot began. Room versions are read live on each page.
+  defp snapshot_page(user_id, high_water, last_room_id, opts) do
     state = state(user_id)
 
-    room_ids =
-      from(member in RoomMember,
-        where:
-          member.user_id == ^user_id and is_nil(member.left_sequence) and
-            is_nil(member.hidden_at),
-        select: member.room_id
-      )
-      |> Repo.all()
+    with :ok <- check_floor(high_water, state),
+         true <- high_water <= state.high_water_sequence || {:error, :sync_cursor_expired} do
+      limit = opts |> Keyword.get(:limit, @default_limit) |> max(1) |> min(@max_limit)
 
-    {rooms, _hidden} = room_heads(user_id, version, room_ids)
+      query =
+        from(member in RoomMember,
+          where:
+            member.user_id == ^user_id and is_nil(member.left_sequence) and
+              is_nil(member.hidden_at),
+          order_by: [asc: member.room_id],
+          limit: ^(limit + 1),
+          select: member.room_id
+        )
 
-    {:ok,
-     %{
-       full_resync: true,
-       rooms: rooms,
-       removals: [],
-       message_hides: [],
-       next_cursor: encode_cursor(user_id, state.high_water_sequence),
-       has_more: false
-     }}
+      query = if last_room_id, do: where(query, [m], m.room_id > ^last_room_id), else: query
+      rows = Repo.all(query)
+      room_ids = Enum.take(rows, limit)
+      has_more = length(rows) > limit
+
+      %{^user_id => version} = versions([user_id])
+      {rooms, _hidden} = room_heads(user_id, version, room_ids)
+
+      next_cursor =
+        if has_more,
+          do: encode_snapshot_cursor(user_id, high_water, List.last(room_ids)),
+          else: encode_cursor(user_id, high_water)
+
+      {:ok,
+       %{
+         full_resync: true,
+         rooms: Enum.sort_by(rooms, & &1.room.id),
+         removals: [],
+         message_hides: [],
+         next_cursor: next_cursor,
+         has_more: has_more
+       }}
+    end
   end
 
   def prune_expired do
@@ -305,6 +367,10 @@ defmodule Narada.Sync do
 
   defp encode_cursor(user_id, sequence) do
     Phoenix.Token.sign(NaradaWeb.Endpoint, @cursor_salt, {user_id, sequence})
+  end
+
+  defp encode_snapshot_cursor(user_id, high_water, last_room_id) do
+    Phoenix.Token.sign(NaradaWeb.Endpoint, @snapshot_salt, {user_id, high_water, last_room_id})
   end
 
   defp decode_cursor(cursor, user_id) do
