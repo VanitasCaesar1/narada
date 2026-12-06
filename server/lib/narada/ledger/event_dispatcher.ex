@@ -5,7 +5,7 @@ defmodule Narada.Ledger.EventDispatcher do
 
   alias Narada.Chat.{Room, RoomEvent}
   alias Narada.Repo
-  alias NaradaWeb.Realtime
+  alias NaradaWeb.{Realtime, RoomEventJSON}
 
   def dispatch(room_id) do
     Repo.transaction(fn ->
@@ -21,7 +21,8 @@ defmodule Narada.Ledger.EventDispatcher do
             )
             |> Repo.all()
 
-          Enum.each(events, &publish/1)
+          attachments = RoomEventJSON.attachments_for(events)
+          Enum.each(events, &publish(&1, attachments))
 
           if events != [] do
             ids = Enum.map(events, & &1.id)
@@ -36,5 +37,5 @@ defmodule Narada.Ledger.EventDispatcher do
     end)
   end
 
-  defp publish(event), do: Realtime.room_event(event.room_id, event)
+  defp publish(event, attachments), do: Realtime.room_event(event.room_id, event, attachments)
 end

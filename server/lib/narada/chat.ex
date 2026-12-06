@@ -21,7 +21,7 @@ defmodule Narada.Chat do
     RoomMember
   }
 
-  alias Narada.{Accounts, Ledger, Policy, Presence, Push, Sync}
+  alias Narada.{Accounts, Attachments, Ledger, Policy, Presence, Push, Storage, Sync}
   alias Narada.Ledger.EventType
   alias NaradaWeb.{Params, Realtime}
 
@@ -1512,7 +1512,7 @@ defmodule Narada.Chat do
         |> search_before(cursor)
         |> order_by([message, _hide], desc: message.sequence)
         |> limit(^(limit + 1))
-        |> preload([message, _hide], [:reactions, :receipts])
+        |> preload([message, _hide], [:reactions, :receipts, :attachments])
 
       rows = Repo.all(query)
       messages = Enum.take(rows, limit)
@@ -1573,7 +1573,7 @@ defmodule Narada.Chat do
     with {:ok, id} <- cast_id(message_id, :invalid_around_message),
          %Message{room_id: ^room_id, sequence: sequence} <- Repo.get(Message, id),
          {:ok, page} <- Ledger.history(room_id, user_id, around: sequence, limit: 21) do
-      {:ok, Repo.preload(page.data, [:reactions, :receipts])}
+      {:ok, Repo.preload(page.data, [:reactions, :receipts, :attachments])}
     else
       _ -> {:error, :invalid_around_message}
     end
@@ -1888,9 +1888,12 @@ defmodule Narada.Chat do
           request_fingerprint: ledger.fingerprint
         }
 
-        repo.insert(Message.changeset(%Message{}, attrs))
+        with :ok <- check_attachment_storage(params) do
+          repo.insert(Message.changeset(%Message{}, attrs))
+        end
       end
     end)
+    |> attach_sessions(name, room, sender_id, params)
     |> Multi.run({name, :event}, fn repo, changes ->
       ledger = Map.fetch!(changes, {name, :ledger})
       message = Map.fetch!(changes, name)
@@ -1948,12 +1951,35 @@ defmodule Narada.Chat do
     end)
   end
 
+  # A resend returns the original message and checks no sessions.
+  defp attach_sessions(multi, _name, _room, _sender_id, %MessageParams.Send{attachments: []}),
+    do: multi
+
+  defp attach_sessions(multi, name, room, sender_id, %MessageParams.Send{} = params) do
+    Attachments.attach_sessions_multi(
+      multi,
+      {name, :attachments},
+      name,
+      room.id,
+      sender_id,
+      params.attachments,
+      skip?: &replayed?(&1, name)
+    )
+  end
+
+  defp check_attachment_storage(%MessageParams.Send{attachments: []}), do: :ok
+
+  defp check_attachment_storage(%MessageParams.Send{}) do
+    if Storage.configured?(), do: :ok, else: {:error, :storage_not_configured}
+  end
+
   defp do_send(room, sender_id, attrs, opts) do
     name = :message
 
     case Multi.new() |> message_multi(name, room, sender_id, attrs, opts) |> Repo.transaction() do
       {:ok, changes} ->
-        message = changes |> Map.fetch!(name) |> Repo.preload([:reactions, :receipts])
+        message =
+          changes |> Map.fetch!(name) |> Repo.preload([:reactions, :receipts, :attachments])
 
         if replayed?(changes, name) do
           {:ok, message, :replayed}
@@ -2314,7 +2340,7 @@ defmodule Narada.Chat do
   end
 
   defp finish_message_mutation({:ok, {message, replay?}}, room_id, inbox_reason) do
-    message = Repo.preload(message, [:reactions, :receipts])
+    message = Repo.preload(message, [:reactions, :receipts, :attachments])
 
     unless replay? do
       Ledger.dispatch(room_id)

@@ -466,7 +466,7 @@ paths:
       tags:
       - Messages
       summary: Send a message
-      description: '`client_message_id` is required and makes the send idempotent: repeating the same request returns the same message, and reusing the id for a different request is `operation_conflict`. Clients may not send type `system`. A message is rejected when `body` is longer than `message_body_max` or `custom` is larger than `message_custom_max_bytes` (see `GET /server`).'
+      description: '`client_message_id` is required and makes the send idempotent: repeating the same request returns the same message, and reusing the id for a different request is `operation_conflict`. Clients may not send type `system`. A message is rejected when `body` is longer than `message_body_max` or `custom` is larger than `message_custom_max_bytes` (see `GET /server`). `attachments` lists up to 10 verified upload session ids; the message and its files are created together, and a resend with the same ids returns the original message without checking the sessions. A list of more than 10 is `invalid_request` with reason `too_many_attachments`; a non-list, a malformed id or a duplicate is `invalid_request` with reason `invalid_upload_ids`. `storage_not_configured` is returned when storage is off, and any session that the sender does not own, that is not in this room, not verified or already attached is `upload_invalid_state`; then no message is created.'
       parameters:
       - $ref: '#/components/parameters/RoomId'
       requestBody:
@@ -511,6 +511,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 'Errors: `upload_invalid_state`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '413':
           description: 'Errors: `payload_too_large`.'
           content:
@@ -536,7 +542,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: 'Errors: `auth_unavailable`.'
+          description: 'Errors: `auth_unavailable`, `storage_not_configured`.'
           content:
             application/json:
               schema:
@@ -1870,8 +1876,8 @@ components:
           minimum: 0
     Message:
       type: object
-      description: "A message with its reaction and receipt aggregates."
-      required: [id, room_id, sender_id, body, type, custom, silent, client_message_id, reply_to_id, edited_at, deleted_at, sequence, revision, last_event_sequence, created_at, reactions, receipts]
+      description: "A message with its reaction and receipt aggregates and its attachments."
+      required: [id, room_id, sender_id, body, type, custom, silent, client_message_id, reply_to_id, edited_at, deleted_at, sequence, revision, last_event_sequence, created_at, reactions, receipts, attachments]
       properties:
         id:
           type: string
@@ -1934,6 +1940,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Receipt'
+        attachments:
+          type: array
+          description: "The message's active attachments in the order the client sent them. Empty for a deleted message."
+          items:
+            $ref: '#/components/schemas/MessageAttachment'
+    MessageAttachment:
+      type: object
+      description: "A file of a message, as `attachments` lists it."
+      required: [id, content_type, size_bytes, filename, metadata]
+      properties:
+        id:
+          type: string
+          format: uuid
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+        filename:
+          type: string
+        metadata:
+          type: object
     Member:
       type: object
       description: "A room member. Other members' read positions come from `read_watermarks` and `receipt.read`."
@@ -2359,8 +2388,8 @@ components:
                 $ref: '#/components/schemas/RoomUpdatedPayload'
     MessageCreatedPayload:
       type: object
-      description: "The payload of `message.created`: the message without `reactions` and `receipts`, which change only through `reaction.added` and `reaction.removed`. `redacted` is true once a later edit or delete cleared `body` and `custom`."
-      required: [id, room_id, sender_id, body, type, custom, silent, client_message_id, reply_to_id, edited_at, deleted_at, sequence, revision, last_event_sequence, created_at, redacted]
+      description: "The payload of `message.created`: the message without `reactions` and `receipts`, which change only through `reaction.added` and `reaction.removed`. `redacted` is true once a later edit or delete cleared `body` and `custom`. `attachments` lists the message's active attachments in client order when the event is read, so it reflects later deletions and is empty when `redacted` is true."
+      required: [id, room_id, sender_id, body, type, custom, silent, client_message_id, reply_to_id, edited_at, deleted_at, sequence, revision, last_event_sequence, created_at, redacted, attachments]
       properties:
         id: {type: string, format: uuid}
         room_id: {type: string, format: uuid}
@@ -2378,6 +2407,10 @@ components:
         last_event_sequence: {type: [integer, "null"], format: int64, minimum: 1}
         created_at: {type: string, format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'}
         redacted: {type: boolean}
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessageAttachment'
     MessageEditedPayload:
       description: "The payload of `message.edited`: the same shape as `message.created`."
       $ref: '#/components/schemas/MessageCreatedPayload'
@@ -2892,6 +2925,14 @@ components:
           type: string
           format: uuid
           description: A message of the same room.
+        attachments:
+          type: array
+          maxItems: 10
+          default: []
+          description: 'Verified upload session ids to attach to the message, in the order the message lists them. Each id appears once. The message and its files are created in one step.'
+          items:
+            type: string
+            format: uuid
       required:
       - client_message_id
     SearchPage:

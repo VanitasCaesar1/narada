@@ -35,6 +35,31 @@ defmodule NaradaWeb.WireShapesTest do
     reply
   end
 
+  test "a send with attachments has the same Message shape on both transports", ctx do
+    %{u1: u1, room: room} = ctx
+    {_reply, socket} = join_room(u1, room.id)
+    upload = verified_upload!(room.id, u1)
+
+    send_body = %{
+      "body" => "file",
+      "type" => "text",
+      "custom" => %{},
+      "silent" => false,
+      "attachments" => [upload.id],
+      "client_message_id" => Ecto.UUID.generate()
+    }
+
+    http =
+      api(u1)
+      |> post("/api/v1/rooms/#{room.id}/messages", send_body)
+      |> assert_response(201, "Message")
+
+    assert [%{"id" => _, "filename" => "scan.pdf"}] = http["attachments"]
+
+    chan = reply!(socket, "message:send", send_body)
+    assert assert_schema(chan, "Message") == http
+  end
+
   test "channel replies equal the HTTP data for send, react, edit, delete and read", ctx do
     %{u1: u1, u2: u2, room: room} = ctx
     {_reply, socket} = join_room(u1, room.id)

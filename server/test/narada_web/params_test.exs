@@ -60,6 +60,20 @@ defmodule NaradaWeb.ParamsTest do
       assert fetch(%{"k" => []}, {:uuid_list, 2}) == {:error, :bad}
       assert fetch(%{"k" => [@uuid, "x"]}, {:uuid_list, 2}) == {:error, :bad}
     end
+
+    test "distinct uuids keep order, allow an empty list and refuse duplicates" do
+      other = "22222222-2222-4222-8222-222222222222"
+
+      assert fetch(%{"k" => [other, @uuid]}, {:distinct_uuids, 2}) == {:ok, [other, @uuid]}
+      assert fetch(%{"k" => []}, {:distinct_uuids, 2}) == {:ok, []}
+      assert fetch(%{"k" => [@uuid, @uuid]}, {:distinct_uuids, 2}) == {:error, :bad}
+      assert fetch(%{"k" => [@uuid, "x"]}, {:distinct_uuids, 2}) == {:error, :bad}
+      assert fetch(%{"k" => @uuid}, {:distinct_uuids, 2}) == {:error, :bad}
+      assert fetch(%{"k" => [@uuid, other, @uuid]}, {:distinct_uuids, 2}) == {:error, :bad}
+
+      assert fetch(%{"k" => [@uuid, other, @uuid]}, {:distinct_uuids, 2}, too_many_reason: :many) ==
+               {:error, :many}
+    end
   end
 
   describe "query values are parsed strings" do

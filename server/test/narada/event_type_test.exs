@@ -109,7 +109,9 @@ defmodule Narada.Ledger.EventTypeTest do
 
     for event <- stored do
       schema = Map.fetch!(@payload_schemas, event.type)
-      assert_schema(event.payload, schema)
+      # `attachments` is added when an event is read, never stored.
+      refute Map.has_key?(event.payload, "attachments")
+      assert_schema(RoomEventJSON.event(event).payload, schema)
       assert_schema(RoomEventJSON.event(event), "RoomEvent")
       assert_wire_timestamps(event.payload)
     end
@@ -137,6 +139,41 @@ defmodule Narada.Ledger.EventTypeTest do
     assert %{"redacted" => false} = EventType.render("message.created", %{"id" => "x"})
     assert %{"redacted" => true} = EventType.render("message.edited", %{"redacted" => true})
     assert EventType.render("reaction.added", %{"emoji" => "x"}) == %{"emoji" => "x"}
+  end
+
+  test "render/3 sets attachments from the map and leaves other types alone" do
+    attachment = %Narada.Attachments.Attachment{
+      id: "a1",
+      content_type: "image/png",
+      size_bytes: 3,
+      filename: "a.png",
+      metadata: %{"w" => 1}
+    }
+
+    by_message = %{"m1" => [attachment]}
+
+    rendered = [
+      %{
+        "id" => "a1",
+        "content_type" => "image/png",
+        "size_bytes" => 3,
+        "filename" => "a.png",
+        "metadata" => %{"w" => 1}
+      }
+    ]
+
+    for type <- ["message.created", "message.edited"] do
+      assert EventType.render(type, %{"id" => "m1"}, by_message)["attachments"] == rendered
+      assert EventType.render(type, %{"id" => "m2"}, by_message)["attachments"] == []
+
+      assert EventType.render(type, %{"id" => "m1", "redacted" => true}, by_message)[
+               "attachments"
+             ] == []
+
+      assert EventType.render(type, %{"id" => "m1"})["attachments"] == []
+    end
+
+    assert EventType.render("message.deleted", %{"id" => "m1"}, by_message) == %{"id" => "m1"}
   end
 
   test "an edit carries no reactions or receipts and a reaction carries no op", ctx do

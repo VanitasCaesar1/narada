@@ -10,12 +10,16 @@ defmodule NaradaWeb.MessageParams do
   comes from the path or the channel payload and follows the path-id rule.
 
   Reasons: `:invalid_payload` (not an object, or a wrong type with no reason of its own),
-  `:invalid_silent`, `:invalid_reply`, `:invalid_operation_id` (a missing or malformed
-  `client_message_id` or `operation_id`), `:invalid_expected_revision` and `:invalid_reaction`.
+  `:invalid_silent`, `:invalid_reply`, `:too_many_attachments` (more than 10 `attachments`),
+  `:invalid_upload_ids` (`attachments` is not a list of distinct UUIDs), `:invalid_operation_id`
+  (a missing or malformed `client_message_id` or `operation_id`), `:invalid_expected_revision`
+  and `:invalid_reaction`.
   """
 
   alias Narada.Chat.MessageParams.{Delete, Edit, Reaction, Send}
   alias NaradaWeb.Params
+
+  @max_attachments 10
 
   @spec send(term()) :: {:ok, Send.t()} | {:error, atom()}
   def send(params) when is_map(params) do
@@ -27,7 +31,13 @@ defmodule NaradaWeb.MessageParams do
            Params.fetch(params, "custom", :map, default: %{}, reason: :invalid_payload),
          {:ok, silent} <-
            Params.fetch(params, "silent", :boolean, default: false, reason: :invalid_silent),
-         {:ok, reply_to_id} <- Params.fetch(params, "reply_to_id", :uuid, reason: :invalid_reply) do
+         {:ok, reply_to_id} <- Params.fetch(params, "reply_to_id", :uuid, reason: :invalid_reply),
+         {:ok, attachments} <-
+           Params.fetch(params, "attachments", {:distinct_uuids, @max_attachments},
+             default: [],
+             reason: :invalid_upload_ids,
+             too_many_reason: :too_many_attachments
+           ) do
       {:ok,
        %Send{
          client_message_id: client_message_id,
@@ -35,7 +45,8 @@ defmodule NaradaWeb.MessageParams do
          type: type,
          custom: custom,
          silent: silent,
-         reply_to_id: reply_to_id
+         reply_to_id: reply_to_id,
+         attachments: attachments
        }}
     end
   end

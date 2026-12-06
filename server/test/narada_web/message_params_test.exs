@@ -17,7 +17,8 @@ defmodule NaradaWeb.MessageParamsTest do
                type: "text",
                custom: %{},
                silent: false,
-               reply_to_id: nil
+               reply_to_id: nil,
+               attachments: []
              }
     end
 
@@ -59,6 +60,51 @@ defmodule NaradaWeb.MessageParamsTest do
             {Map.put(ok, "reply_to_id", nil), :invalid_reply}
           ] do
         assert {:error, ^reason} = MessageParams.send(input), inspect(input)
+      end
+    end
+  end
+
+  describe "send/1 attachments" do
+    @first "33333333-3333-4333-8333-333333333333"
+    @second "44444444-4444-4444-8444-444444444444"
+
+    test "reads up to ten distinct ids in client order" do
+      ids =
+        for n <- 1..10,
+            do: "00000000-0000-4000-8000-0000000000#{String.pad_leading("#{n}", 2, "0")}"
+
+      assert {:ok, %Send{attachments: [@second, @first]}} =
+               MessageParams.send(%{
+                 "client_message_id" => @id,
+                 "attachments" => [@second, @first]
+               })
+
+      assert {:ok, %Send{attachments: ^ids}} =
+               MessageParams.send(%{"client_message_id" => @id, "attachments" => ids})
+
+      assert {:ok, %Send{attachments: []}} =
+               MessageParams.send(%{"client_message_id" => @id, "attachments" => []})
+    end
+
+    test "names the reason of each bad list" do
+      ok = %{"client_message_id" => @id}
+
+      eleven =
+        for n <- 1..11,
+            do: "00000000-0000-4000-8000-0000000000#{String.pad_leading("#{n}", 2, "0")}"
+
+      for {value, reason} <- [
+            {eleven, :too_many_attachments},
+            {[@first, @first], :invalid_upload_ids},
+            {[@first, "nope"], :invalid_upload_ids},
+            {["AAAAAAAA-3333-4333-8333-333333333333"], :invalid_upload_ids},
+            {[1], :invalid_upload_ids},
+            {@first, :invalid_upload_ids},
+            {nil, :invalid_upload_ids},
+            {%{}, :invalid_upload_ids}
+          ] do
+        assert {:error, ^reason} = MessageParams.send(Map.put(ok, "attachments", value)),
+               inspect(value)
       end
     end
   end

@@ -199,7 +199,7 @@ defmodule Narada.Attachments do
             if ledger.replay do
               {list_for_message(message.id), message.room_id}
             else
-              sessions = lock_sessions(session_ids, message.room_id, user_id)
+              sessions = lock_sessions(Repo, session_ids, message.room_id, user_id)
 
               if length(sessions) != length(Enum.uniq(session_ids)),
                 do: Repo.rollback(:upload_invalid_state)
@@ -215,32 +215,16 @@ defmodule Narada.Attachments do
               if existing + length(sessions) > @max_files,
                 do: Repo.rollback(:too_many_attachments)
 
+              next_position =
+                Repo.one(
+                  from(attachment in Attachment,
+                    where: attachment.message_id == ^message.id,
+                    select: coalesce(max(attachment.position) + 1, 0)
+                  )
+                )
+
               attachments =
-                Enum.map(sessions, fn session ->
-                  attachment =
-                    %Attachment{}
-                    |> Attachment.changeset(%{
-                      upload_session_id: session.id,
-                      room_id: session.room_id,
-                      message_id: message.id,
-                      owner_id: session.user_id,
-                      storage_key: session.storage_key,
-                      filename: session.filename,
-                      content_type: session.content_type,
-                      size_bytes: session.size_bytes,
-                      checksum_sha256: session.checksum_sha256,
-                      metadata: session.metadata,
-                      retention_policy: session.retention_policy,
-                      attached_sequence: ledger.sequence
-                    })
-                    |> Repo.insert!()
-
-                  session
-                  |> UploadSession.changeset(%{state: "attached"})
-                  |> Repo.update!()
-
-                  attachment
-                end)
+                insert_attachments!(Repo, sessions, message, ledger.sequence, next_position)
 
               attachment_ids = Enum.map(attachments, & &1.id)
 
@@ -295,6 +279,105 @@ defmodule Narada.Attachments do
 
   def attach(_message_id, _user_id, _session_ids, _operation_id),
     do: {:error, :invalid_file_count}
+
+  @doc """
+  Adds a `Multi.run` step that attaches the verified upload sessions `session_ids` to the
+  message in `changes[message_step]`, in the transaction that creates it. `position` follows
+  the list index. A session that is missing, foreign, unverified or already attached fails the
+  step with `:upload_invalid_state`, as `attach/4` does. An empty list adds nothing.
+
+  `skip?` is a function of the Multi's changes; when it returns `true` (a resend of a message
+  that already has its attachments) the step checks no sessions and returns `[]`.
+  """
+  @spec attach_sessions_multi(
+          Ecto.Multi.t(),
+          term(),
+          term(),
+          String.t(),
+          String.t(),
+          [String.t()],
+          keyword()
+        ) :: Ecto.Multi.t()
+  def attach_sessions_multi(
+        multi,
+        name,
+        message_step,
+        room_id,
+        sender_id,
+        session_ids,
+        opts \\ []
+      )
+
+  def attach_sessions_multi(multi, _name, _message_step, _room_id, _sender_id, [], _opts),
+    do: multi
+
+  def attach_sessions_multi(multi, name, message_step, room_id, sender_id, session_ids, opts) do
+    skip? = Keyword.get(opts, :skip?, fn _changes -> false end)
+
+    Ecto.Multi.run(multi, name, fn repo, changes ->
+      if skip?.(changes) do
+        {:ok, []}
+      else
+        message = Map.fetch!(changes, message_step)
+        sessions = lock_sessions(repo, session_ids, room_id, sender_id)
+
+        if length(sessions) == length(session_ids) do
+          by_id = Map.new(sessions, &{&1.id, &1})
+          ordered = Enum.map(session_ids, &Map.fetch!(by_id, &1))
+          {:ok, insert_attachments!(repo, ordered, message, message.sequence, 0)}
+        else
+          {:error, :upload_invalid_state}
+        end
+      end
+    end)
+  end
+
+  defp insert_attachments!(repo, sessions, message, sequence, first_position) do
+    sessions
+    |> Enum.with_index(first_position)
+    |> Enum.map(fn {session, position} ->
+      attachment =
+        %Attachment{}
+        |> Attachment.changeset(%{
+          upload_session_id: session.id,
+          room_id: session.room_id,
+          message_id: message.id,
+          owner_id: session.user_id,
+          storage_key: session.storage_key,
+          filename: session.filename,
+          content_type: session.content_type,
+          size_bytes: session.size_bytes,
+          checksum_sha256: session.checksum_sha256,
+          metadata: session.metadata,
+          retention_policy: session.retention_policy,
+          attached_sequence: sequence,
+          position: position
+        })
+        |> repo.insert!()
+
+      session
+      |> UploadSession.changeset(%{state: "attached"})
+      |> repo.update!()
+
+      attachment
+    end)
+  end
+
+  @doc """
+  The active attachments of `message_ids`, as `%{message_id => [attachment]}` in client order.
+  A message with none is absent from the map.
+  """
+  @spec active_by_message_ids(module(), [String.t()]) :: %{String.t() => [%Attachment{}]}
+  def active_by_message_ids(_repo, []), do: %{}
+
+  def active_by_message_ids(repo, message_ids) do
+    from(attachment in Attachment,
+      where: attachment.message_id in ^message_ids and attachment.deletion_state == "active",
+      order_by: [asc: attachment.position, asc: attachment.inserted_at]
+    )
+    |> repo.all()
+    |> Enum.group_by(& &1.message_id)
+  end
 
   defp cast_id(value, reason) do
     case Ecto.UUID.cast(value) do
@@ -496,14 +579,14 @@ defmodule Narada.Attachments do
     end
   end
 
-  defp lock_sessions(ids, room_id, user_id) do
+  defp lock_sessions(repo, ids, room_id, user_id) do
     from(session in UploadSession,
       where:
         session.id in ^ids and session.room_id == ^room_id and session.user_id == ^user_id and
           session.state == "verified",
       lock: "FOR UPDATE"
     )
-    |> Repo.all()
+    |> repo.all()
   end
 
   defp active_member_ids(repo, room_id) do

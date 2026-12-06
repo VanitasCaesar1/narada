@@ -144,6 +144,51 @@ defmodule NaradaWeb.RoomChannelTest do
     assert Chat.get_member(room.id, u2).unread_count == 0
   end
 
+  test "message:send attaches in one call and the live event carries the files", %{
+    room: room,
+    u1: u1
+  } do
+    first = verified_upload!(room.id, u1, filename: "first.pdf")
+    second = verified_upload!(room.id, u1, filename: "second.pdf")
+
+    {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
+    {:ok, _, socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
+    flush_presence()
+
+    ref =
+      push(
+        socket,
+        "message:send",
+        Map.put(send_body("two files"), "attachments", [second.id, first.id])
+      )
+
+    assert_reply ref, :ok, %{id: message_id, attachments: attachments} = reply, 5_000
+    assert_schema(reply, "Message")
+    assert Enum.map(attachments, & &1.filename) == ["second.pdf", "first.pdf"]
+
+    assert_push "room.event",
+                %{type: "message.created", message_id: ^message_id, payload: payload},
+                5_000
+
+    assert Enum.map(payload["attachments"], & &1["filename"]) == ["second.pdf", "first.pdf"]
+    refute_push "room.event", %{type: "attachment.attached"}, 100
+
+    for {attachments, reason} <- [
+          {for(_ <- 1..11, do: Ecto.UUID.generate()), "too_many_attachments"},
+          {["x"], "invalid_upload_ids"}
+        ] do
+      ref = push(socket, "message:send", Map.put(send_body("x"), "attachments", attachments))
+      assert_reply ref, :error, error, 5_000
+      assert %{"code" => "invalid_request", "details" => %{"reason" => ^reason}} = wire(error)
+    end
+
+    ref =
+      push(socket, "message:send", Map.put(send_body("x"), "attachments", [Ecto.UUID.generate()]))
+
+    assert_reply ref, :error, error, 5_000
+    assert %{"code" => "upload_invalid_state"} = wire(error)
+  end
+
   test "joined room binds reply and every message mutation to that room", %{u1: u1, u2: u2} do
     {:ok, joined_room} = direct_room("joined", u1, u2)
     {:ok, other_room} = direct_room("other", u1, u2)
