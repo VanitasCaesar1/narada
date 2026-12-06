@@ -12,14 +12,24 @@ defmodule NaradaWeb.SpecAssertionsTest do
                  MembershipProfileUpdatedPayload MembershipLeftPayload RoomUpdatedPayload
                  TypingEvent ReceiptDelivered ReceiptRead InboxUpdated InboxRemoved PresenceStatus
                  PresenceUpdated PresenceJoinReply PresenceQueryReply PresenceIntentReply
-                 PresenceActivityReply ServerInfo)
+                 PresenceActivityReply ServerInfo
+                 AllocateUploadsRequest AttachUploadsRequest AttachmentDeletion AttachmentDownload CreateMessageRequest
+                 DeleteMessageRequest EditMessageRequest ErrorResponse HideResult MarkReadRequest
+                 MintTokenRequest PutMemberRequest ReactionResult RegisterDeviceRequest RemoveMemberRequest
+                 ReportRequest RevokeDeviceRequest RoomAdmin SearchPage SendMessageRequest
+                 SetReactionRequest SocketTicket SocketTicketRequest TokenResult UpdatePreferencesRequest
+                 UploadAllocation UploadComplete UploadFile UploadTarget UpsertRoomRequest
+                 UserStatus)
+
+  # Request bodies whose every field is optional accept an empty object.
+  @all_optional ~w(ErrorDetails ReportRequest PutMemberRequest RemoveMemberRequest UpsertRoomRequest)
 
   test "every component builds into its own validator key" do
     assert component_names() == Enum.sort(@components)
   end
 
   test "a known-bad value fails every component that has required fields" do
-    for name <- component_names() -- ["ErrorDetails"] do
+    for name <- component_names() -- @all_optional do
       assert {:error, _} = check_schema(%{}, name), "#{name} accepted an empty object"
     end
 

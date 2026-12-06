@@ -18,7 +18,7 @@ defmodule NaradaWeb.SocketTicketController do
           ticket: ticket,
           expires_at: Narada.Timestamp.encode(expires_at),
           device_id: device_id,
-          socket_url: URI.merge(NaradaWeb.Endpoint.url(), "/socket") |> to_string(),
+          socket_url: socket_url(),
           user_id: user_id,
           subject: conn.assigns.current_user.subject
         }
@@ -29,4 +29,11 @@ defmodule NaradaWeb.SocketTicketController do
   end
 
   def create(_conn, _params), do: {:error, :invalid_device_id}
+
+  # The socket address with a WebSocket scheme, built from the configured endpoint URL, never
+  # from the request's Host header.
+  defp socket_url do
+    uri = URI.merge(NaradaWeb.Endpoint.url(), "/socket")
+    to_string(%URI{uri | scheme: if(uri.scheme == "https", do: "wss", else: "ws")})
+  end
 end

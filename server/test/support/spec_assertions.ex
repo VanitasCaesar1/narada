@@ -41,9 +41,10 @@ defmodule NaradaWeb.SpecAssertions do
   for path <- @spec_paths, do: @external_resource(path)
   @timestamp ~r/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\z/
 
-  @doc "The names of every schema in `components/schemas`."
+  @doc "The names of every schema in `components/schemas` of either file (a name in both is listed once)."
   @spec component_names() :: [String.t()]
-  def component_names, do: specs() |> Enum.flat_map(&Map.keys(&1.keys)) |> Enum.sort()
+  def component_names,
+    do: specs() |> Enum.flat_map(&Map.keys(&1.keys)) |> Enum.uniq() |> Enum.sort()
 
   @doc "Validates `value` against the component `name` and returns its wire form."
   @spec assert_schema(term(), String.t()) :: term()

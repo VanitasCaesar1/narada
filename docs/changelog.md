@@ -23,3 +23,7 @@ The first frozen contract.
 - `file_too_large` carries `details.max_bytes`, the cap in force.
 - Downloads are served inline only for JPEG, PNG, WebP, GIF, HEIC and HEIF images and for
   video and audio types. Everything else, including `image/svg+xml`, is an attachment.
+- `docs/openapi.yaml` and `docs/openapi-admin.yaml` describe every `/api/v1` and `/admin/v1`
+  operation with its request and response schemas and the error codes it can return.
+  `docs/protocol/realtime.md` documents the socket, and a test keeps both in step with the
+  router and the realtime event registry.

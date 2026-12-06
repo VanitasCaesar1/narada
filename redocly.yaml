@@ -1,0 +1,11 @@
+extends:
+  - recommended
+
+rules:
+  # The event payloads, join replies and channel replies of the realtime socket are named
+  # schemas that no HTTP operation uses. docs/protocol/realtime.md links to them.
+  no-unused-components: off
+
+  # `PUT /rooms/by-key/{external_key}` and `POST /rooms/{room_id}/messages` look alike, but
+  # they use different methods and a room id is always a UUID.
+  no-ambiguous-paths: off

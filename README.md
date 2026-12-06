@@ -4,7 +4,7 @@
 
 An open-source messaging server in Elixir and Phoenix. Your application owns its users and decides who may talk to whom; Narada stores the rooms, members and messages, keeps every client in sync over WebSockets, and exposes a small admin API for your backend.
 
-**Status: pre-0.1. APIs may change.**
+**Status: pre-0.1. APIs may change.** From v0.1.0, `/api/v1` and `/admin/v1` follow the policy in [API stability](#api-stability).
 
 ## Quickstart
 
@@ -74,9 +74,27 @@ All configuration is by environment variable, read in `server/config/runtime.exs
 | `NARADA_RATE_LIMIT_SEND`, `_REACTION`, `_UPLOAD`, `_TYPING` | no | `40`, `60`, `20`, `60` | Requests per user per minute, an integer from 0 to 10000; `0` turns that limit off. Counted per node, so in a cluster the effective limit is the number of nodes times the setting. Anything else raises at boot |
 | `config :narada, :push_adapter` | no | `Narada.Push.Noop` | A config key, not an env var. The default does nothing |
 
+## Client API
+
+Apps talk to Narada over HTTP under `/api/v1` and over one WebSocket. Both use the user's JWT from your application. Start with the [client quickstart](docs/client-quickstart.md), which walks through tokens, devices, messages and the socket with `curl`.
+
+| Document | What it covers |
+|---|---|
+| [`docs/client-quickstart.md`](docs/client-quickstart.md) | Get a token, register a device, send and read messages, open the socket |
+| [`docs/openapi.yaml`](docs/openapi.yaml) | Every `/api/v1` operation and every wire shape, including the realtime event payloads (OpenAPI 3.1) |
+| [`docs/protocol/realtime.md`](docs/protocol/realtime.md) | The socket: connecting, topics, events, ordering, recovery |
+| [`docs/protocol/errors.md`](docs/protocol/errors.md) | The error object and the catalog of error codes, with what a client does for each |
+| [`docs/host-integration.md`](docs/host-integration.md) | For your backend: the user JWT, rooms and members, admin keys |
+| [`docs/openapi-admin.yaml`](docs/openapi-admin.yaml) | Every `/admin/v1` operation (OpenAPI 3.1) |
+| [`docs/changelog.md`](docs/changelog.md) | What changed at each feature level |
+
+`GET /api/v1/server` reports the contract version (`api_version`, `feature_level`) and every limit of the deployment: upload size and types, message sizes, page sizes, socket frame and channel caps, and the rate limits. Clients read limits from it and never hardcode them.
+
+A room object carries its `external_key`, and every member object carries the user's `subject`. Every member of a room can read both, so use opaque values for them and never put personal data or a secret in either.
+
 ## Admin API
 
-The admin API lives under `/admin/v1`. Every request sends `Authorization: Bearer <key>` (see Admin keys). Users are addressed by JWT subject, percent-encoded in paths (`auth0|abc` becomes `auth0%7Cabc`). Rooms are addressed by `external_key` on the upsert and by the room id it returns everywhere else. Errors use one envelope with a stable `code`. A message the admin API posts under a member's id belongs to that member, who can edit and delete it like one they sent; only `system` messages are immutable.
+The admin API lives under `/admin/v1`. [`docs/openapi-admin.yaml`](docs/openapi-admin.yaml) describes every operation, and [`docs/host-integration.md`](docs/host-integration.md) explains how your backend uses it. Every request sends `Authorization: Bearer <key>` (see Admin keys). Users are addressed by JWT subject, percent-encoded in paths (`auth0|abc` becomes `auth0%7Cabc`). Rooms are addressed by `external_key` on the upsert and by the room id it returns everywhere else. Errors use one envelope with a stable `code`. A message the admin API posts under a member's id belongs to that member, who can edit and delete it like one they sent; only `system` messages are immutable.
 
 | Method and path | Success | Errors |
 |---|---|---|
@@ -86,6 +104,29 @@ The admin API lives under `/admin/v1`. Every request sends `Authorization: Beare
 | `POST /admin/v1/rooms/:room_id/messages` | 201 `{data: message}`; 200 for an idempotent replay | 404 `room_not_found`; 409 `user_suspended`; 422 `operation_conflict`, `sender_required`, `sender_not_member`, `validation_failed` |
 | `POST /admin/v1/users/:subject/suspend` and `/unsuspend` | 200 `{data: {user_id, subject, status}}` | 404 `user_not_found` (unsuspend only) |
 | `POST /admin/v1/tokens` | 201 `{data: {token, token_type: "Bearer", expires_at, user_id, subject}}` | 403 `token_mint_disabled` (oidc mode or the flag off); 422 `validation_failed` |
+
+## API stability
+
+From v0.1.0 the `/api/v1` client API, the realtime protocol (version 1) and the `/admin/v1` admin API are stable. Their stability does not depend on the server's own version number. A change to either contract is recorded in [`docs/changelog.md`](docs/changelog.md) under a *feature level* that `GET /api/v1/server` reports.
+
+**Allowed inside v1 (additive):** new routes, new optional request fields, new response fields, new event types, new values of open enums, new error codes (only for a condition that could not occur before, or that used to return `internal`), and new keys in `details`, in the error object or in a channel reply. Clients must ignore unknown fields, event names, `details` keys and codes.
+
+**Breaking, so it waits for `/api/v2` (or `/admin/v2`, or protocol version 2):** removing or renaming a route, field, event, error code or channel input; changing a status code or the type of a field; making an optional request field required; changing whether a field can be `null`; changing an enum between open and closed; renaming an `operationId` or a component schema; making an unpaged list paged; lowering a protocol ceiling; and changing a stored event payload other than by adding to it. A protocol version 2 would be served on a new socket path; `/socket` stays protocol 1.
+
+**Wire rules.**
+
+- Keys are `snake_case`. A field name has one type and one meaning within each object type.
+- Ids are lowercase UUID strings and are opaque: no version checks, no time derived from them, no ordering by them.
+- Integers are at most 2^53-1. Order comes from `sequence` (or `version` for rooms), never from timestamps.
+- Timestamps are RFC 3339 UTC with six fractional digits and a trailing `Z`.
+- Responses, replies and events always carry every documented field; "no value" is `null`. Requests treat a missing field as the default and a `null` as `invalid_request`.
+- Every response enum is open, so handle an unknown value: an unknown `room.event` type advances the cursor, an unknown `inbox.updated` reason means "replace the row", an unknown `message.type` renders as unsupported (using `body` if present), and an unknown error `code` is handled by its `status`. Every request enum is closed.
+
+**Limits.** The protocol ceilings are fixed in code and frozen: socket frame size, channels per socket, request body size, message body and `custom` size, and the page-size maximums. Deployment limits (upload size and types, room members, presence query size, rate limits) are whatever `GET /api/v1/server` reports; an operator changing one is not a contract change.
+
+**Stable and diagnostic.** `error.code`, `status`, each code's client action and the keys of `details` are stable. `error.message`, `details.reason` and `fields[].message` are for people and logs; do not branch on them.
+
+**Deprecation.** A deprecated route, field, event or code is marked `deprecated: true` in the OpenAPI file and recorded in the changelog. It stays until the next major version. `Deprecation` and `Sunset` headers will be added with the first real deprecation.
 
 ## Contributing and security
 

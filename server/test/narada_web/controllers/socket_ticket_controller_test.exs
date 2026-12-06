@@ -49,7 +49,7 @@ defmodule NaradaWeb.SocketTicketControllerTest do
     assert device_id == context.device.id
     assert user_id == context.user_id
     assert subject == "sub-" <> context.user_id
-    assert socket_url == "https://chat.narada.test/socket"
+    assert socket_url == "wss://chat.narada.test/socket"
     refute socket_url =~ "attacker.example"
     assert {:ok, claims} = SocketTicket.verify(ticket)
     assert claims == %{"user_id" => context.user_id, "device_id" => device_id}
