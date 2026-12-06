@@ -23,11 +23,17 @@ defmodule Narada.Application do
           NaradaWeb.Presence,
           Narada.Presence.Dispatcher
         ] ++
+        bench_metrics_child() ++
         libcluster_child(topologies) ++
         [NaradaWeb.Endpoint]
 
     opts = [strategy: :one_for_one, name: Narada.Supervisor]
     Supervisor.start_link(children, opts)
+  end
+
+  # Benchmark metrics log only when NARADA_BENCH_METRICS=true.
+  defp bench_metrics_child do
+    if Application.get_env(:narada, :bench_metrics, false), do: [Narada.BenchMetrics], else: []
   end
 
   # Empty topologies mean a single node; NARADA_CLUSTER_STRATEGY selects gossip or dns.

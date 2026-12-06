@@ -74,6 +74,16 @@ defmodule NaradaWeb.Telemetry do
         description:
           "The time the connection spent waiting before being checked out for the query"
       ),
+      summary("narada.message.send.stop.duration",
+        tags: [:replayed],
+        unit: {:native, :millisecond},
+        description: "The send transaction"
+      ),
+      summary("narada.ledger.dispatch.insert_to_broadcast_us",
+        tags: [:type],
+        unit: :microsecond,
+        description: "From the event row's inserted_at to its broadcast"
+      ),
       counter("narada.attachments.deletion.retry.count"),
       counter("narada.attachments.deletion.dead_letter.count"),
 

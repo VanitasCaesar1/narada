@@ -43,6 +43,8 @@ config :narada, Narada.RateLimit,
       do: {action, limit}
     )
 
+config :narada, :bench_metrics, Narada.Config.bench_metrics!(System.get_env())
+
 config :narada, NaradaWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
