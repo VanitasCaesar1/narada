@@ -1,0 +1,55 @@
+# Nightly: a long run of the property tests in server/test/fuzz with a random seed. A failure
+# reproduces locally with `FUZZ_SEED=<seed> FUZZ_RUNS=10000 mix test --only fuzz`. It lives
+# apart from ci.yml so the schedule does not rerun every CI job each night.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: server
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MIX_ENV: test
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/narada_test
+      FUZZ_RUNS: "10000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.18.4"
+          otp-version: "27.3"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            server/deps
+            server/_build
+          key: mix-${{ runner.os }}-${{ hashFiles('server/mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-
+      - run: mix deps.get
+      - name: Pick a seed
+        run: |
+          seed=$RANDOM$RANDOM
+          echo "FUZZ_SEED=$seed" >> "$GITHUB_ENV"
+          echo "Fuzz seed: $seed"
+      - run: mix test --only fuzz

@@ -91,6 +91,11 @@ The serializer is Phoenix V2: every frame is a JSON array
 `[join_ref, ref, topic, event, payload]`. `join_ref` and `ref` are strings chosen by the
 client (`null` for the heartbeat's join ref and for server pushes).
 
+A text frame that is not such an array closes the connection with code 1007 (invalid frame
+payload data): invalid JSON, a value that is not an array, an array without exactly five
+elements, a `topic` or `event` that is not a string, or a `join_ref` or `ref` that is neither a
+string nor `null`. This is a client bug, so do not resend the frame after a 1007 close.
+
 | Frame | Direction | Meaning |
 |---|---|---|
 | `[join_ref, ref, topic, "phx_join", params]` | client to server | Join a topic. |

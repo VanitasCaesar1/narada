@@ -3,6 +3,7 @@ defmodule NaradaWeb.Admin.MessageController do
 
   alias Narada.{Accounts, Chat}
   alias Narada.Chat.MessageParams.Send
+  alias NaradaWeb.Params
 
   action_fallback NaradaWeb.FallbackController
 
@@ -36,11 +37,12 @@ defmodule NaradaWeb.Admin.MessageController do
 
     errors =
       [
-        {:client_message_id, is_binary(id) and match?({:ok, _}, Ecto.UUID.cast(id)),
+        # `Ecto.UUID.cast/1` also takes any 16-byte binary, so the format is checked here.
+        {:client_message_id, is_binary(id) and Params.uuid?(String.downcase(id)),
          "must be a uuid"},
         {:type, type in @types, "must be system, text or custom"},
-        {:body, is_nil(body) or is_binary(body), "must be a string"},
-        {:custom, is_map(custom), "must be an object"},
+        {:body, is_nil(body) or (is_binary(body) and Params.nul_free?(body)), "must be a string"},
+        {:custom, is_map(custom) and Params.nul_free?(custom), "must be an object"},
         {:silent, is_boolean(silent), "must be a boolean"}
       ]
       |> Enum.reject(fn {_field, ok?, _message} -> ok? end)
@@ -68,9 +70,12 @@ defmodule NaradaWeb.Admin.MessageController do
   defp sender_id(_type, nil), do: {:error, :sender_required}
 
   defp sender_id(_type, subject) when is_binary(subject) do
-    case Accounts.find_by_subject(subject) do
-      {:ok, user} -> {:ok, user.id}
-      {:error, _} -> {:error, :sender_not_member}
+    # PostgreSQL refuses a NUL character in a query parameter.
+    with true <- Params.nul_free?(subject),
+         {:ok, user} <- Accounts.find_by_subject(subject) do
+      {:ok, user.id}
+    else
+      _ -> {:error, :sender_not_member}
     end
   end
 

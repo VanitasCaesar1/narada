@@ -524,13 +524,17 @@ defmodule Narada.Attachments do
   end
 
   defp validate_files(files) do
-    Enum.reduce_while(files, :ok, fn file, :ok ->
-      with :ok <- Media.validate_upload(file["content_type"], file["size_bytes"]),
-           :ok <- validate_checksums(file) do
-        {:cont, :ok}
-      else
-        error -> {:halt, error}
-      end
+    Enum.reduce_while(files, :ok, fn
+      file, :ok when not is_map(file) ->
+        {:halt, {:error, :invalid_payload}}
+
+      file, :ok ->
+        with :ok <- Media.validate_upload(file["content_type"], file["size_bytes"]),
+             :ok <- validate_checksums(file) do
+          {:cont, :ok}
+        else
+          error -> {:halt, error}
+        end
     end)
   end
 

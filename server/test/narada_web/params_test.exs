@@ -20,6 +20,12 @@ defmodule NaradaWeb.ParamsTest do
     end
   end
 
+  test "a string with invalid UTF-8 or a NUL is refused in both sources, not raised on" do
+    for source <- [:body, :query], value <- [<<194, 169, 255, 254>>, "a" <> <<0>>] do
+      assert fetch(%{"k" => value}, :string, source: source, max: 10) == {:error, :bad}
+    end
+  end
+
   describe "body values keep their JSON type" do
     test "booleans" do
       assert fetch(%{"k" => true}, :boolean) == {:ok, true}

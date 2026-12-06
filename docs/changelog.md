@@ -12,6 +12,14 @@ Additive changes inside v1.
   switched on. At this level it holds `attachments.enabled`, true when object storage is
   configured. A key appears only once the server can do what it describes, so a client
   treats a missing key as not available; later levels add keys.
+- Fixes without a level change. A malformed socket frame now closes the connection with code
+  1007 instead of crashing it (1011); `realtime.md` lists what counts as malformed. A string
+  or object holding a NUL character (`\u0000`) in a request is refused with the field's usual
+  error instead of a `500`, since PostgreSQL cannot store it. A `files` entry in
+  `POST /api/v1/rooms/{room_id}/uploads` that is not an object is refused with
+  `invalid_payload` instead of a `500`. `POST /admin/v1/rooms/{room_id}/messages` refuses a
+  `client_message_id` that is not a UUID string, where any 16-character string got through
+  and failed with a `500`.
 
 ## Feature level 3
 
