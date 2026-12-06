@@ -92,7 +92,7 @@ Apps talk to Narada over HTTP under `/api/v1` and over one WebSocket. Both use t
 | [`docs/openapi-admin.yaml`](docs/openapi-admin.yaml) | Every `/admin/v1` operation (OpenAPI 3.1) |
 | [`docs/changelog.md`](docs/changelog.md) | What changed at each feature level |
 
-`GET /api/v1/server` reports the contract version (`api_version`, `feature_level`) and every limit of the deployment: upload size and types, message sizes, page sizes, socket frame and channel caps, and the rate limits. Clients read limits from it and never hardcode them.
+`GET /api/v1/server` reports the contract version (`api_version`, `feature_level`), what the deployment has switched on (`features`, for example whether file storage is configured) and every limit of the deployment: upload size and types, message sizes, page sizes, socket frame and channel caps, and the rate limits. Clients read limits from it and never hardcode them.
 
 A room object carries its `external_key`, and every member object carries the user's `subject`. Every member of a room can read both, so use opaque values for them and never put personal data or a secret in either.
 

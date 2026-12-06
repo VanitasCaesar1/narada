@@ -45,9 +45,10 @@ api() { # api TOKEN METHOD PATH [JSON]
 api $BOB_TOKEN GET /api/v1/server | jq .data
 ```
 
-It reports `api_version`, `feature_level` and every limit of this deployment: upload size and
-types, message sizes, page sizes, socket frame size and the rate limits. Read limits from
-here; never hardcode them.
+It reports `api_version`, `feature_level`, `features` (what this deployment has switched on,
+such as `attachments.enabled`) and every limit of this deployment: upload size and types,
+message sizes, page sizes, socket frame size and the rate limits. Read limits from here;
+never hardcode them.
 
 ## 3. Register the device
 

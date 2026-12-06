@@ -20,8 +20,9 @@ defmodule NaradaWeb.ServerControllerTest do
 
     assert info["api_version"] == 1
     assert info["protocol_versions"] == [1]
-    assert info["feature_level"] == 3
+    assert info["feature_level"] == 4
     assert info["server_version"] == to_string(Application.spec(:narada, :vsn))
+    assert info["features"] == %{"attachments" => %{"enabled" => true}}
 
     assert info["limits"] == %{
              "upload_max_bytes" => 26_214_400,
@@ -49,6 +50,18 @@ defmodule NaradaWeb.ServerControllerTest do
 
     assert info["limits"]["rate_limits"] ==
              %{"send" => 120, "reaction" => 0, "upload" => 20, "typing" => 60}
+  end
+
+  test "features report storage off and nothing the server cannot do yet", %{conn: conn} do
+    previous = Application.get_env(:narada, Narada.Storage)
+    Application.put_env(:narada, Narada.Storage, adapter: nil, prefix: "")
+    on_exit(fn -> Application.put_env(:narada, Narada.Storage, previous) end)
+
+    info = conn |> get(~p"/api/v1/server") |> assert_response(200, "ServerInfo")
+
+    assert info["features"] == %{"attachments" => %{"enabled" => false}}
+    refute Map.has_key?(info["features"], "push")
+    refute Map.has_key?(info["features"], "calls")
   end
 
   test "its socket limits equal the endpoint configuration", %{conn: conn} do

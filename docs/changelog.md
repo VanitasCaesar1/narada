@@ -4,6 +4,15 @@ Every change to the `/api/v1` and `/admin/v1` contract is recorded under its fea
 `GET /api/v1/server` reports the current `feature_level`. A level grows by one with each
 additive change inside v1; a breaking change waits for `/api/v2`.
 
+## Feature level 4
+
+Additive changes inside v1.
+
+- `GET /api/v1/server` gains `features`, always present, saying what this deployment has
+  switched on. At this level it holds `attachments.enabled`, true when object storage is
+  configured. A key appears only once the server can do what it describes, so a client
+  treats a missing key as not available; later levels add keys.
+
 ## Feature level 3
 
 Additive changes inside v1.
