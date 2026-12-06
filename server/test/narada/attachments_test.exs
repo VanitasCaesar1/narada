@@ -3,10 +3,13 @@ defmodule Narada.AttachmentsTest do
   alias Narada.Chat.MessageParams.Send
   use Oban.Testing, repo: Narada.Repo
 
+  import Ecto.Query
+
   alias Narada.{Attachments, Chat, Repo}
   alias Narada.Attachments.{DeletionWorker, UploadSession}
-  alias Narada.Chat.Message
+  alias Narada.Chat.{Message, RoomEvent}
   alias Narada.Storage.{DeleteObjectWorker, Memory}
+  alias NaradaWeb.RoomEventJSON
 
   test "allocates, uploads, completes, attaches, and authorizes a download URL" do
     sender_id = Ecto.UUID.generate()
@@ -368,6 +371,168 @@ defmodule Narada.AttachmentsTest do
       fun.()
     after
       Application.put_env(:narada, Narada.Storage, previous)
+    end
+  end
+
+  describe "send with attachments" do
+    setup do
+      owner_id = Ecto.UUID.generate()
+      peer_id = Ecto.UUID.generate()
+      %{owner_id: owner_id, peer_id: peer_id, room: direct_room_fixture(owner_id, peer_id)}
+    end
+
+    test "creates the message and its attachments in client order, without a custom or event write",
+         ctx do
+      %{owner_id: owner_id, room: room} = ctx
+      first = verified_upload!(room.id, owner_id, filename: "first.pdf")
+      second = verified_upload!(room.id, owner_id, filename: "second.pdf")
+
+      params = %Send{
+        body: "two files",
+        client_message_id: Ecto.UUID.generate(),
+        attachments: [second.id, first.id]
+      }
+
+      assert {:ok, message} = Chat.send_message(room.id, owner_id, params)
+      assert Enum.map(message.attachments, & &1.upload_session_id) == [second.id, first.id]
+      assert Enum.map(message.attachments, & &1.position) == [0, 1]
+      assert Enum.all?(message.attachments, &(&1.attached_sequence == message.sequence))
+      assert message.custom == %{}
+
+      assert Repo.all(from(s in UploadSession, select: s.state)) == ["attached", "attached"]
+
+      assert Repo.all(from(e in RoomEvent, where: e.room_id == ^room.id, select: e.type)) ==
+               ["message.created"]
+
+      event = Repo.one!(from(e in RoomEvent, where: e.room_id == ^room.id))
+      by_message = Attachments.active_by_message_ids(Repo, [message.id])
+      rendered = RoomEventJSON.event(event, by_message).payload["attachments"]
+
+      assert Enum.map(rendered, & &1["filename"]) == ["second.pdf", "first.pdf"]
+
+      assert hd(rendered) |> Map.keys() |> Enum.sort() ==
+               ~w(content_type filename id metadata size_bytes)
+    end
+
+    test "a bad session creates no message", ctx do
+      %{owner_id: owner_id, peer_id: peer_id, room: room} = ctx
+      good = verified_upload!(room.id, owner_id)
+      foreign = verified_upload!(room.id, peer_id)
+      other_room = direct_room_fixture(owner_id, Ecto.UUID.generate())
+      wrong_room = verified_upload!(other_room.id, owner_id)
+
+      {:ok, [allocated]} = Attachments.allocate(room.id, owner_id, [file_attrs()])
+
+      {:ok, carrier} = Chat.send_message(room.id, owner_id, %Send{body: "carrier"})
+      used = verified_upload!(room.id, owner_id)
+      {:ok, [_]} = Attachments.attach(carrier.id, owner_id, [used.id], Ecto.UUID.generate())
+      before = Repo.aggregate(Message, :count)
+
+      for id <- [foreign.id, wrong_room.id, allocated.id, used.id, Ecto.UUID.generate()] do
+        assert {:error, :upload_invalid_state} =
+                 Chat.send_message(room.id, owner_id, %Send{
+                   body: "x",
+                   client_message_id: Ecto.UUID.generate(),
+                   attachments: [good.id, id]
+                 })
+      end
+
+      assert Repo.aggregate(Message, :count) == before
+      assert Repo.get!(UploadSession, good.id).state == "verified"
+    end
+
+    test "storage off is refused, and a resend still returns the original", ctx do
+      %{owner_id: owner_id, room: room} = ctx
+      upload = verified_upload!(room.id, owner_id)
+
+      params = %Send{
+        body: "x",
+        client_message_id: Ecto.UUID.generate(),
+        attachments: [upload.id]
+      }
+
+      with_storage_adapter(nil, fn ->
+        assert {:error, :storage_not_configured} = Chat.send_message(room.id, owner_id, params)
+      end)
+
+      assert {:ok, original} = Chat.send_message(room.id, owner_id, params)
+
+      with_storage_adapter(nil, fn ->
+        assert {:ok, again} = Chat.send_message(room.id, owner_id, params)
+        assert again.id == original.id
+        assert Enum.map(again.attachments, & &1.id) == Enum.map(original.attachments, & &1.id)
+      end)
+
+      assert Repo.aggregate(Message, :count) == 1
+
+      other = verified_upload!(room.id, owner_id)
+
+      assert {:error, :operation_conflict} =
+               Chat.send_message(room.id, owner_id, %{params | attachments: [other.id]})
+
+      assert {:error, :operation_conflict} =
+               Chat.send_message(room.id, owner_id, %{params | attachments: []})
+    end
+
+    test "attach after a one-call send continues the positions", ctx do
+      %{owner_id: owner_id, room: room} = ctx
+      first = verified_upload!(room.id, owner_id)
+      later = verified_upload!(room.id, owner_id)
+
+      {:ok, message} =
+        Chat.send_message(room.id, owner_id, %Send{body: "x", attachments: [first.id]})
+
+      assert {:ok, [attached]} =
+               Attachments.attach(message.id, owner_id, [later.id], Ecto.UUID.generate())
+
+      assert attached.position == 1
+
+      assert [first.id, later.id] ==
+               Attachments.active_by_message_ids(Repo, [message.id])[message.id]
+               |> Enum.map(& &1.upload_session_id)
+    end
+
+    test "events written before level 2 render attachments; deletions drop them out", ctx do
+      %{owner_id: owner_id, room: room} = ctx
+      first = verified_upload!(room.id, owner_id)
+      second = verified_upload!(room.id, owner_id)
+
+      {:ok, message} =
+        Chat.send_message(room.id, owner_id, %Send{body: "x", attachments: [first.id, second.id]})
+
+      event = Repo.one!(from(e in RoomEvent, where: e.message_id == ^message.id))
+      refute Map.has_key?(event.payload, "attachments")
+
+      render = fn ->
+        RoomEventJSON.event(event, Attachments.active_by_message_ids(Repo, [message.id])).payload[
+          "attachments"
+        ]
+      end
+
+      assert [_, %{"id" => second_id}] = render.()
+
+      [gone, _] = message.attachments
+      assert {:ok, _} = Attachments.delete_attachment(gone.id, owner_id)
+      assert [%{"id" => ^second_id}] = render.()
+
+      assert {:ok, deleted} =
+               Chat.delete_message(owner_id, room.id, %Chat.MessageParams.Delete{
+                 operation_id: Ecto.UUID.generate(),
+                 message_id: message.id,
+                 expected_revision: 1
+               })
+
+      assert NaradaWeb.MessageJSON.message(
+               Repo.preload(deleted, [:reactions, :receipts, :attachments])
+             ).attachments ==
+               []
+
+      redacted = Repo.get!(RoomEvent, event.id)
+      assert redacted.payload["redacted"] == true
+
+      assert RoomEventJSON.event(redacted, Attachments.active_by_message_ids(Repo, [message.id])).payload[
+               "attachments"
+             ] == []
     end
   end
 

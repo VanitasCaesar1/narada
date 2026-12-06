@@ -20,7 +20,7 @@ defmodule NaradaWeb.ServerControllerTest do
 
     assert info["api_version"] == 1
     assert info["protocol_versions"] == [1]
-    assert info["feature_level"] == 1
+    assert info["feature_level"] == 2
     assert info["server_version"] == to_string(Application.spec(:narada, :vsn))
 
     assert info["limits"] == %{

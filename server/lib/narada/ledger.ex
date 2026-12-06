@@ -128,7 +128,7 @@ defmodule Narada.Ledger do
 
       {messages, has_more} = history_page(base, mode, cursor, limit)
 
-      messages = Repo.preload(messages, [:reactions, :receipts])
+      messages = Repo.preload(messages, [:reactions, :receipts, :attachments])
       {next_before, next_after} = history_cursors(mode, messages, has_more, cursor, high_water)
 
       {:ok,

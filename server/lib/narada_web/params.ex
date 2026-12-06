@@ -22,6 +22,8 @@ defmodule NaradaWeb.Params do
     * `{:enum, values}`: one of the strings in `values`
     * `{:uuid_list, max}`: 1 to `max` UUIDs, duplicates removed, as a list in a body or as a
       comma-separated string in a query
+    * `{:distinct_uuids, max}`: 0 to `max` UUIDs, a list in a body only, duplicates refused.
+      A list longer than `max` gives the reason `:too_many` in place of the `reason:` option.
 
   ## Options
 
@@ -29,6 +31,8 @@ defmodule NaradaWeb.Params do
     * `required:` an absent key is an error when `true` (default `false`)
     * `default:` the value of an absent key (default `nil`)
     * `source:` `:body` (default) or `:query`
+    * `too_many_reason:` the reason for a `{:distinct_uuids, max}` list over `max` (default
+      `reason:`)
   """
 
   @max_integer 9_007_199_254_740_991
@@ -45,6 +49,7 @@ defmodule NaradaWeb.Params do
           | :map
           | {:enum, [String.t()]}
           | {:uuid_list, pos_integer()}
+          | {:distinct_uuids, pos_integer()}
 
   @doc "True for a lowercase, hyphenated UUID string. Upper-case input is refused."
   @spec uuid?(term()) :: boolean()
@@ -66,6 +71,7 @@ defmodule NaradaWeb.Params do
       {:ok, value} ->
         case parse(source, type, value, opts) do
           {:ok, _} = ok -> ok
+          :too_many -> {:error, Keyword.get(opts, :too_many_reason, reason)}
           :error -> {:error, reason}
         end
     end
@@ -97,6 +103,9 @@ defmodule NaradaWeb.Params do
 
   defp parse(:body, {:uuid_list, max}, value, _opts) when is_list(value),
     do: uuid_list(value, max)
+
+  defp parse(:body, {:distinct_uuids, max}, value, _opts) when is_list(value),
+    do: distinct_uuids(value, max)
 
   # Query values are strings.
   defp parse(:query, :uuid, value, opts), do: parse(:body, :uuid, value, opts)
@@ -138,6 +147,14 @@ defmodule NaradaWeb.Params do
     do: if(value in range, do: {:ok, value}, else: :error)
 
   defp integer(_value, _range), do: :error
+
+  defp distinct_uuids(values, max) do
+    cond do
+      length(values) > max -> :too_many
+      Enum.all?(values, &uuid?/1) and values == Enum.uniq(values) -> {:ok, values}
+      true -> :error
+    end
+  end
 
   defp uuid_list(values, max) do
     if values != [] and length(values) <= max and Enum.all?(values, &uuid?/1),

@@ -12,6 +12,7 @@ defmodule Narada.Ledger.EventType do
   fields added after the row was written.
   """
 
+  alias Narada.Attachments.Attachment
   alias Narada.Chat.{Message, Room, RoomMember}
   alias Narada.Timestamp
   alias NaradaWeb.MemberJSON
@@ -122,12 +123,40 @@ defmodule Narada.Ledger.EventType do
   @doc """
   The payload a client receives for a stored `payload` of `type`: defaults for fields added
   after the row was written (`redacted` is `false` unless redaction set it).
-  """
-  @spec render(String.t(), map()) :: map()
-  def render(type, payload) when type in ["message.created", "message.edited"],
-    do: Map.put_new(payload, "redacted", false)
 
-  def render(_type, payload), do: payload
+  `attachments_by_message_id` maps a message id to its active attachment rows in client order
+  (`Narada.Attachments.active_by_message_ids/2`). `message.created` and `message.edited` take their
+  `attachments` from it: `[]` for a message with none and for a redacted payload. Attachments
+  are read when the event is rendered, never stored in the payload.
+  """
+  @spec render(String.t(), map(), %{String.t() => [%Attachment{}]}) :: map()
+  def render(type, payload, attachments_by_message_id)
+      when type in ["message.created", "message.edited"] do
+    payload = Map.put_new(payload, "redacted", false)
+
+    attachments =
+      if payload["redacted"], do: [], else: Map.get(attachments_by_message_id, payload["id"], [])
+
+    Map.put(payload, "attachments", Enum.map(attachments, &attachment/1))
+  end
+
+  def render(_type, payload, _attachments_by_message_id), do: payload
+
+  @doc "The `attachments` entry of a message: the file's public fields."
+  @spec attachment(%Attachment{}) :: payload()
+  def attachment(%Attachment{} = attachment) do
+    %{
+      "id" => attachment.id,
+      "content_type" => attachment.content_type,
+      "size_bytes" => attachment.size_bytes,
+      "filename" => attachment.filename,
+      "metadata" => attachment.metadata
+    }
+  end
+
+  @doc "`render/3` with no attachments loaded."
+  @spec render(String.t(), map()) :: map()
+  def render(type, payload), do: render(type, payload, %{})
 
   defp stringify(map), do: Map.new(map, fn {key, value} -> {Atom.to_string(key), value} end)
 end

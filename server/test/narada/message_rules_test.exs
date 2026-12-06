@@ -78,6 +78,12 @@ defmodule Narada.MessageRulesTest do
       assert fingerprint.(full) ==
                "1ccb5272d1e976e705721ba1462a9da747aa9dcc74e7a1e894aa35a1039acd65"
 
+      assert fingerprint.(%Send{body: "hello", attachments: [@message_id, @reply_id]}) ==
+               "5301c7cd652bafc69f69fb22f867bab5727d258a969eb33ef43a40e1969e15f8"
+
+      refute fingerprint.(%Send{body: "hello", attachments: [@message_id, @reply_id]}) ==
+               fingerprint.(%Send{body: "hello", attachments: [@reply_id, @message_id]})
+
       assert fingerprint.(%Send{type: "image"}) ==
                "65d875da764988977185e976395086245747aa820a91fa8c4d914af30ee3ddcd"
 

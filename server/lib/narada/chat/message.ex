@@ -35,6 +35,10 @@ defmodule Narada.Chat.Message do
     has_many :reactions, Narada.Chat.Reaction
     has_many :receipts, Narada.Chat.Receipt
 
+    has_many :attachments, Narada.Attachments.Attachment,
+      where: [deletion_state: "active"],
+      preload_order: [asc: :position, asc: :inserted_at]
+
     timestamps(type: :utc_datetime_usec)
   end
 

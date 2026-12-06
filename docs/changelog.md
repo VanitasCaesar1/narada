@@ -4,6 +4,32 @@ Every change to the `/api/v1` and `/admin/v1` contract is recorded under its fea
 `GET /api/v1/server` reports the current `feature_level`. A level grows by one with each
 additive change inside v1; a breaking change waits for `/api/v2`.
 
+## Feature level 2
+
+Additive changes inside v1.
+
+- `POST /api/v1/rooms/{room_id}/messages` and the `message:send` socket event accept an
+  optional `attachments` list of verified upload session ids, at most 10, each once. The
+  server attaches them in the transaction that creates the message, so members never see a
+  message without its files. A one-call send writes no `attachment.attached` event and does
+  not touch `custom`. The separate attach route is unchanged.
+- Errors are checked in this order: more than 10 ids is `invalid_request` with reason
+  `too_many_attachments`; a non-list, a malformed id or a duplicate is `invalid_request` with
+  reason `invalid_upload_ids`; a resend of the same request returns the original message and
+  checks no sessions; `storage_not_configured` when storage is off; any session that is not
+  the sender's, not in the room, not verified or already attached is `upload_invalid_state`
+  and no message is created.
+- The ids join the request fingerprint in client order and are left out when the list is
+  empty, so requests without attachments keep their fingerprints. A retry with different ids
+  is `operation_conflict`.
+- Every message object gains `attachments`, a list of `{id, content_type, size_bytes,
+  filename, metadata}` in the order the client sent them. The payloads of `message.created`
+  and `message.edited` gain the same field. It is built from the active attachments when
+  the message or event is read: a deleted attachment drops out, a deleted or redacted
+  message shows `[]`, and events stored before this level carry the field too. This covers
+  HTTP responses, `GET /rooms/{room_id}/history`, `GET /rooms/{room_id}/events`, search and
+  the live `room.event` push.
+
 ## Feature level 1 (v0.1.0)
 
 The first frozen contract.

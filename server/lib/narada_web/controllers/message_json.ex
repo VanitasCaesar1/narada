@@ -1,7 +1,7 @@
 defmodule NaradaWeb.MessageJSON do
   @moduledoc """
   The `message` shape, for HTTP bodies and channel replies. The message must have its
-  `reactions` and `receipts` preloaded.
+  `reactions`, `receipts` and `attachments` preloaded.
   """
 
   alias Narada.Chat.Message
@@ -25,7 +25,16 @@ defmodule NaradaWeb.MessageJSON do
           last_event_sequence: integer() | nil,
           created_at: String.t(),
           reactions: [%{user_id: String.t(), emoji: String.t()}],
-          receipts: [ReceiptJSON.t()]
+          receipts: [ReceiptJSON.t()],
+          attachments: [attachment()]
+        }
+
+  @type attachment :: %{
+          id: String.t(),
+          content_type: String.t(),
+          size_bytes: integer(),
+          filename: String.t(),
+          metadata: map()
         }
 
   @spec message(%Message{}) :: t()
@@ -47,8 +56,24 @@ defmodule NaradaWeb.MessageJSON do
       last_event_sequence: message.last_event_sequence,
       created_at: Timestamp.encode(message.inserted_at),
       reactions: Enum.map(message.reactions, &%{user_id: &1.user_id, emoji: &1.emoji}),
-      receipts: Enum.map(message.receipts, &ReceiptJSON.receipt(&1, message.room_id))
+      receipts: Enum.map(message.receipts, &ReceiptJSON.receipt(&1, message.room_id)),
+      attachments: attachments(message)
     }
+  end
+
+  # A deleted message shows no files, whatever rows it still has.
+  defp attachments(%Message{deleted_at: deleted_at}) when not is_nil(deleted_at), do: []
+
+  defp attachments(%Message{attachments: attachments}) do
+    Enum.map(attachments, fn attachment ->
+      %{
+        id: attachment.id,
+        content_type: attachment.content_type,
+        size_bytes: attachment.size_bytes,
+        filename: attachment.filename,
+        metadata: attachment.metadata
+      }
+    end)
   end
 
   @doc "The `{state, present}` result of `reaction:set`."

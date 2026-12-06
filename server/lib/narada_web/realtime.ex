@@ -30,10 +30,11 @@ defmodule NaradaWeb.Realtime do
   @spec client_events() :: %{String.t() => [String.t()]}
   def client_events, do: @client_events
 
-  @doc "Publishes a stored ledger event to the room's subscribers as `room.event`."
-  @spec room_event(String.t(), %RoomEvent{}) :: :ok | {:error, term()}
-  def room_event(room_id, %RoomEvent{room_id: room_id} = event),
-    do: room_broadcast(room_id, "room.event", RoomEventJSON.event(event))
+  @doc "Publishes a stored ledger event to the room's subscribers as `room.event`. `attachments_by_message_id` is loaded once per dispatch batch."
+  @spec room_event(String.t(), %RoomEvent{}, map()) :: :ok | {:error, term()}
+  def room_event(room_id, %RoomEvent{room_id: room_id} = event, attachments_by_message_id \\ %{}),
+    do:
+      room_broadcast(room_id, "room.event", RoomEventJSON.event(event, attachments_by_message_id))
 
   @doc "Tells the room's other members that `user_id` started or stopped typing."
   @spec typing(Phoenix.Socket.t(), String.t(), boolean()) :: :ok

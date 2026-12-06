@@ -155,7 +155,7 @@ that exists on HTTP too, the reply is exactly the `data` object of the HTTP resp
 
 | Event | Topic | Payload | Reply |
 |---|---|---|---|
-| `message:send` | `room:<room_id>` | `SendMessageRequest` | `Message` |
+| `message:send` | `room:<room_id>` | `SendMessageRequest` (with optional `attachments`, up to 10 verified upload session ids) | `Message` |
 | `message:edit` | `room:<room_id>` | `EditMessageRequest` plus `message_id` | `Message` |
 | `message:delete` | `room:<room_id>` | `DeleteMessageRequest` plus `message_id` | `Message` |
 | `reaction:set` | `room:<room_id>` | `SetReactionRequest` plus `message_id` | `ReactionResult` |
@@ -287,8 +287,8 @@ earlier.
 
 | Type | Payload schema | Fields |
 |---|---|---|
-| `message.created` | `MessageCreatedPayload` | `id`, `room_id`, `sender_id`, `body`, `type`, `custom`, `silent`, `client_message_id`, `reply_to_id`, `edited_at`, `deleted_at`, `sequence`, `revision`, `last_event_sequence`, `created_at`, `redacted` |
-| `message.edited` | `MessageEditedPayload` | `id`, `room_id`, `sender_id`, `body`, `type`, `custom`, `silent`, `client_message_id`, `reply_to_id`, `edited_at`, `deleted_at`, `sequence`, `revision`, `last_event_sequence`, `created_at`, `redacted` |
+| `message.created` | `MessageCreatedPayload` | `id`, `room_id`, `sender_id`, `body`, `type`, `custom`, `silent`, `client_message_id`, `reply_to_id`, `edited_at`, `deleted_at`, `sequence`, `revision`, `last_event_sequence`, `created_at`, `redacted`, `attachments` |
+| `message.edited` | `MessageEditedPayload` | `id`, `room_id`, `sender_id`, `body`, `type`, `custom`, `silent`, `client_message_id`, `reply_to_id`, `edited_at`, `deleted_at`, `sequence`, `revision`, `last_event_sequence`, `created_at`, `redacted`, `attachments` |
 | `message.deleted` | `MessageDeletedPayload` | `id`, `room_id`, `sequence`, `revision`, `last_event_sequence`, `deleted_at` |
 | `reaction.added` | `ReactionAddedPayload` | `message_id`, `user_id`, `emoji` |
 | `reaction.removed` | `ReactionRemovedPayload` | `message_id`, `user_id`, `emoji` |
@@ -305,6 +305,11 @@ Notes:
 - `message.created` and `message.edited` carry the message without `reactions` and
   `receipts`. Those change only through `reaction.added`, `reaction.removed` and the receipt
   events. `message.deleted` clears a message's reactions without `reaction.removed` events.
+- `attachments` of `message.created` and `message.edited` is a list of `{id, content_type,
+  size_bytes, filename, metadata}` in client order. It is not stored in the event: the
+  server fills it from the message's active attachments when the event is read or pushed, so
+  a deleted attachment drops out, a redacted payload shows `[]`, and events stored earlier
+  carry it too.
 - Redaction: after an edit or a delete, `body` is null and `custom` is `{}` in the stored
   events of that message, and `redacted` is true.
 - `membership.updated` is written when a visible field changes; `changed` lists the fields

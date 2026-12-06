@@ -15,6 +15,7 @@ defmodule Narada.Attachments.Attachment do
     field :metadata, :map, default: %{}
     field :retention_policy, :string
     field :attached_sequence, :integer
+    field :position, :integer, default: 0
     field :deletion_state, :string, default: "active"
     field :deletion_requested_at, :utc_datetime_usec
     field :deletion_actor_id, :binary_id
@@ -43,6 +44,7 @@ defmodule Narada.Attachments.Attachment do
       :metadata,
       :retention_policy,
       :attached_sequence,
+      :position,
       :deletion_state,
       :deletion_requested_at,
       :deletion_actor_id,
@@ -63,6 +65,7 @@ defmodule Narada.Attachments.Attachment do
       :retention_policy
     ])
     |> validate_number(:size_bytes, greater_than: 0)
+    |> validate_number(:position, greater_than_or_equal_to: 0, less_than: 32_768)
     |> validate_number(:deletion_attempts, greater_than_or_equal_to: 0)
     |> validate_inclusion(:deletion_state, ~w(active deletion_pending deleted))
     |> validate_format(:checksum_sha256, ~r/^[0-9a-f]{64}$/)

@@ -46,6 +46,77 @@ defmodule NaradaWeb.RoomControllerTest do
     assert conflict["error"]["code"] == "operation_conflict"
   end
 
+  describe "send with attachments" do
+    test "attaches in one call and shows the files on every read path", context do
+      %{conn: conn, room: room, user_id: user_id} = context
+      first = verified_upload!(room.id, user_id, filename: "first.pdf")
+      second = verified_upload!(room.id, user_id, filename: "second.pdf")
+
+      body = %{
+        "body" => "two files",
+        "client_message_id" => Ecto.UUID.generate(),
+        "attachments" => [second.id, first.id]
+      }
+
+      sent = conn |> post("/api/v1/rooms/#{room.id}/messages", body) |> json_response(201)
+      names = fn attachments -> Enum.map(attachments, & &1["filename"]) end
+
+      assert names.(sent["data"]["attachments"]) == ["second.pdf", "first.pdf"]
+
+      assert Enum.map(sent["data"]["attachments"], &Map.keys/1) |> Enum.map(&Enum.sort/1) ==
+               List.duplicate(~w(content_type filename id metadata size_bytes), 2)
+
+      assert sent["data"]["custom"] == %{}
+
+      assert conn |> post("/api/v1/rooms/#{room.id}/messages", body) |> json_response(201) ==
+               sent
+
+      history = conn |> get("/api/v1/rooms/#{room.id}/history") |> json_response(200)
+      assert [%{"attachments" => from_history}] = history["data"]
+      assert from_history == sent["data"]["attachments"]
+
+      events =
+        conn |> get("/api/v1/rooms/#{room.id}/events?after_sequence=0") |> json_response(200)
+
+      assert [%{"type" => "message.created", "payload" => payload}] = events["data"]
+      assert payload["attachments"] == sent["data"]["attachments"]
+
+      different = %{body | "attachments" => [first.id]}
+
+      assert %{"error" => %{"code" => "operation_conflict"}} =
+               conn |> post("/api/v1/rooms/#{room.id}/messages", different) |> json_response(422)
+    end
+
+    test "names the reason of each bad list and refuses a bad session", context do
+      %{conn: conn, room: room, peer_id: peer_id} = context
+      path = "/api/v1/rooms/#{room.id}/messages"
+      send = &Map.merge(%{"body" => "x", "client_message_id" => Ecto.UUID.generate()}, &1)
+
+      eleven = for _ <- 1..11, do: Ecto.UUID.generate()
+      id = Ecto.UUID.generate()
+
+      for {attachments, reason} <- [
+            {eleven, "too_many_attachments"},
+            {[id, id], "invalid_upload_ids"},
+            {["nope"], "invalid_upload_ids"},
+            {id, "invalid_upload_ids"}
+          ] do
+        assert %{"error" => %{"code" => "invalid_request", "details" => %{"reason" => ^reason}}} =
+                 conn |> post(path, send.(%{"attachments" => attachments})) |> json_response(400)
+      end
+
+      foreign = verified_upload!(room.id, peer_id)
+
+      for bad <- [foreign.id, Ecto.UUID.generate()] do
+        assert %{"error" => %{"code" => "upload_invalid_state"}} =
+                 conn |> post(path, send.(%{"attachments" => [bad]})) |> json_response(409)
+      end
+
+      assert %{"data" => []} =
+               conn |> get("/api/v1/rooms/#{room.id}/history") |> json_response(200)
+    end
+  end
+
   test "authenticated read endpoint marks a room message read", context do
     %{conn: conn, room: room, user_id: user_id, peer_id: peer_id} = context
     assert {:ok, message} = Chat.send_message(room.id, peer_id, %Send{body: "please read"})

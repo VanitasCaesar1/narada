@@ -33,8 +33,19 @@ defmodule Narada.Chat.MessageParams do
   end
 
   defmodule Send do
-    @moduledoc "A message send. `client_message_id` names the request for retries."
-    defstruct [:client_message_id, :body, :reply_to_id, type: "text", custom: %{}, silent: false]
+    @moduledoc """
+    A message send. `client_message_id` names the request for retries. `attachments` are the
+    verified upload session ids to attach, in client order.
+    """
+    defstruct [
+      :client_message_id,
+      :body,
+      :reply_to_id,
+      type: "text",
+      custom: %{},
+      silent: false,
+      attachments: []
+    ]
 
     @type t :: %__MODULE__{
             client_message_id: String.t() | nil,
@@ -42,13 +53,21 @@ defmodule Narada.Chat.MessageParams do
             type: String.t(),
             custom: map(),
             silent: boolean(),
-            reply_to_id: String.t() | nil
+            reply_to_id: String.t() | nil,
+            attachments: [String.t()]
           }
 
     @spec fingerprint_input(t()) :: %{String.t() => term()}
     def fingerprint_input(%__MODULE__{} = params),
       do:
-        Narada.Chat.MessageParams.compact(params, [:body, :type, :custom, :silent, :reply_to_id])
+        Narada.Chat.MessageParams.compact(params, [
+          :body,
+          :type,
+          :custom,
+          :silent,
+          :reply_to_id,
+          :attachments
+        ])
   end
 
   defmodule Edit do
