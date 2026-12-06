@@ -23,6 +23,12 @@ export NARADA_RATE_LIMIT_SEND="120"
 export NARADA_RATE_LIMIT_REACTION="0"
 export NARADA_RATE_LIMIT_UPLOAD="5"
 export NARADA_RATE_LIMIT_TYPING="10000"
+export NARADA_RATE_LIMIT_READ="900"
+export NARADA_RATE_LIMIT_WRITE="0"
+export NARADA_RATE_LIMIT_SYNC="240"
+export NARADA_RATE_LIMIT_SOCKET_TICKET="15"
+export NARADA_RATE_LIMIT_RECEIPT="1200"
+export NARADA_RATE_LIMIT_PRESENCE="30"
 
 mix deps.get --only prod
 
@@ -35,7 +41,18 @@ mix run --no-start -e '
   ok =
     limits.upload_max_bytes() == 104_857_600 and
       limits.upload_allowed_types() == ["image/png", "application/pdf"] and
-      limits.rate_limits() == %{send: 120, reaction: 0, upload: 5, typing: 10_000}
+      limits.rate_limits() == %{
+        send: 120,
+        reaction: 0,
+        upload: 5,
+        typing: 10_000,
+        read: 900,
+        write: 0,
+        sync: 240,
+        socket_ticket: 15,
+        receipt: 1200,
+        presence: 30
+      }
 
   unless ok, do: raise("operator limits were not read from the environment")
   IO.puts(:ok)

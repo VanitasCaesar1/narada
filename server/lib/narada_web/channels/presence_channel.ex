@@ -7,6 +7,13 @@ defmodule NaradaWeb.PresenceChannel do
 
   @client_events Realtime.client_events()["presence"]
 
+  # All presence events share one class. A limited event gets `rate_limited`.
+  @event_classes %{"query" => :presence, "intent:set" => :presence, "activity:set" => :presence}
+
+  @doc "Maps every client event this channel handles to its rate limit class."
+  @spec event_classes() :: %{String.t() => atom()}
+  def event_classes, do: @event_classes
+
   @impl true
   def join("presence:" <> user_id, payload, socket) when is_map(payload) do
     with true <- user_id == socket.assigns.user_id || {:error, :forbidden},
@@ -46,14 +53,21 @@ defmodule NaradaWeb.PresenceChannel do
   end
 
   @impl true
-  def handle_in("query", payload, socket) when is_map(payload) do
+  def handle_in(event, payload, socket) do
+    case NaradaWeb.RateLimitClasses.check_event(@event_classes, event, socket.assigns.user_id) do
+      :ok -> run(event, payload, socket)
+      {:error, :rate_limited} -> error_reply(:rate_limited, socket)
+    end
+  end
+
+  defp run("query", payload, socket) when is_map(payload) do
     case AccountPresence.query(socket.assigns.user_id, Map.get(payload, "user_ids")) do
       {:ok, users} -> {:reply, {:ok, PresenceJSON.query_reply(users)}, socket}
       {:error, reason} -> error_reply(reason, socket)
     end
   end
 
-  def handle_in("intent:set", payload, socket) when is_map(payload) do
+  defp run("intent:set", payload, socket) when is_map(payload) do
     with {:ok, intent} <-
            Params.fetch(payload, "intent", {:enum, AccountPresence.intents()},
              required: true,
@@ -72,7 +86,7 @@ defmodule NaradaWeb.PresenceChannel do
     end
   end
 
-  def handle_in("activity:set", payload, socket) when is_map(payload) do
+  defp run("activity:set", payload, socket) when is_map(payload) do
     with {:ok, activity} <- activity(payload),
          {:ok, _} <-
            DevicePresence.update(
@@ -94,10 +108,10 @@ defmodule NaradaWeb.PresenceChannel do
     end
   end
 
-  def handle_in(event, _payload, socket) when event in @client_events,
+  defp run(event, _payload, socket) when event in @client_events,
     do: error_reply(:invalid_payload, socket)
 
-  def handle_in(_event, _payload, socket), do: error_reply(:unknown_event, socket)
+  defp run(_event, _payload, socket), do: error_reply(:unknown_event, socket)
 
   defp activity(payload),
     do:

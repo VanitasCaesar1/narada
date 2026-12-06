@@ -9,7 +9,7 @@ defmodule NaradaWeb.ServerJSON do
   @api_version 1
   @protocol_versions [1]
   # Grows by one with each additive contract change inside v1; see docs/changelog.md.
-  @feature_level 4
+  @feature_level 5
 
   @type limits :: %{
           upload_max_bytes: pos_integer(),
@@ -26,7 +26,13 @@ defmodule NaradaWeb.ServerJSON do
             send: non_neg_integer(),
             reaction: non_neg_integer(),
             upload: non_neg_integer(),
-            typing: non_neg_integer()
+            typing: non_neg_integer(),
+            read: non_neg_integer(),
+            write: non_neg_integer(),
+            sync: non_neg_integer(),
+            socket_ticket: non_neg_integer(),
+            receipt: non_neg_integer(),
+            presence: non_neg_integer()
           }
         }
 

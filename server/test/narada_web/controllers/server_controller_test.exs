@@ -20,7 +20,7 @@ defmodule NaradaWeb.ServerControllerTest do
 
     assert info["api_version"] == 1
     assert info["protocol_versions"] == [1]
-    assert info["feature_level"] == 4
+    assert info["feature_level"] == 5
     assert info["server_version"] == to_string(Application.spec(:narada, :vsn))
     assert info["features"] == %{"attachments" => %{"enabled" => true}}
 
@@ -35,7 +35,18 @@ defmodule NaradaWeb.ServerControllerTest do
              "history_limit_max" => 100,
              "socket_max_frame_bytes" => 262_144,
              "socket_max_channels" => 100,
-             "rate_limits" => %{"send" => 40, "reaction" => 60, "upload" => 20, "typing" => 60}
+             "rate_limits" => %{
+               "send" => 40,
+               "reaction" => 60,
+               "upload" => 20,
+               "typing" => 60,
+               "read" => 600,
+               "write" => 120,
+               "sync" => 120,
+               "socket_ticket" => 30,
+               "receipt" => 600,
+               "presence" => 60
+             }
            }
   end
 
@@ -48,8 +59,18 @@ defmodule NaradaWeb.ServerControllerTest do
     assert info["limits"]["upload_max_bytes"] == 104_857_600
     assert info["limits"]["upload_allowed_types"] == ["*"]
 
-    assert info["limits"]["rate_limits"] ==
-             %{"send" => 120, "reaction" => 0, "upload" => 20, "typing" => 60}
+    assert info["limits"]["rate_limits"] == %{
+             "send" => 120,
+             "reaction" => 0,
+             "upload" => 20,
+             "typing" => 60,
+             "read" => 600,
+             "write" => 120,
+             "sync" => 120,
+             "socket_ticket" => 30,
+             "receipt" => 600,
+             "presence" => 60
+           }
   end
 
   test "features report storage off and nothing the server cannot do yet", %{conn: conn} do

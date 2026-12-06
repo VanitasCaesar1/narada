@@ -8,6 +8,24 @@ defmodule NaradaWeb.RoomChannel do
 
   @client_events Realtime.client_events()["room"]
 
+  # The rate limit class of each client event. A limited `typing` or `receipt:delivered` is
+  # dropped silently (clients resend both); any other limited event gets `rate_limited`.
+  @event_classes %{
+    "message:send" => :send,
+    "reaction:set" => :reaction,
+    "typing" => :typing,
+    "message:edit" => :write,
+    "message:delete" => :write,
+    "message:hide" => :write,
+    "receipt:read" => :receipt,
+    "receipt:delivered" => :receipt
+  }
+  @silent_when_limited ["typing", "receipt:delivered"]
+
+  @doc "Maps every client event this channel handles to its rate limit class."
+  @spec event_classes() :: %{String.t() => atom()}
+  def event_classes, do: @event_classes
+
   @impl true
   def join("room:" <> room_id, _payload, socket) do
     user_id = socket.assigns.user_id
@@ -81,9 +99,26 @@ defmodule NaradaWeb.RoomChannel do
   end
 
   @impl true
-  def handle_in("message:send", payload, socket) when is_map(payload) do
-    with :ok <- Narada.RateLimit.check(socket.assigns.user_id, :send),
-         {:ok, params} <- MessageParams.send(payload),
+  def handle_in(event, payload, socket) do
+    with true <- counts?(event, payload, socket),
+         {:error, :rate_limited} <-
+           NaradaWeb.RateLimitClasses.check_event(@event_classes, event, socket.assigns.user_id) do
+      if event in @silent_when_limited,
+        do: {:reply, {:ok, %{}}, socket},
+        else: error_reply(:rate_limited, socket)
+    else
+      _ -> run(event, payload, socket)
+    end
+  end
+
+  # A "typing" of false while not typing changes nothing, so it is not counted.
+  defp counts?("typing", %{"typing" => false}, socket),
+    do: Map.get(socket.assigns, :typing, false)
+
+  defp counts?(_event, _payload, _socket), do: true
+
+  defp run("message:send", payload, socket) when is_map(payload) do
+    with {:ok, params} <- MessageParams.send(payload),
          {:ok, msg} <- Chat.send_message(socket.assigns.room_id, socket.assigns.user_id, params) do
       socket =
         if Map.get(socket.assigns, :typing, false), do: set_typing(socket, false), else: socket
@@ -94,13 +129,10 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in("typing", %{"typing" => typing}, socket) when is_boolean(typing) do
+  defp run("typing", %{"typing" => typing}, socket) when is_boolean(typing) do
     cond do
       # Same state again: clients resend "true" every few seconds; nothing new to tell anyone.
       Map.get(socket.assigns, :typing, false) == typing and typing == false ->
-        {:reply, {:ok, %{}}, socket}
-
-      Narada.RateLimit.check(socket.assigns.user_id, :typing) != :ok ->
         {:reply, {:ok, %{}}, socket}
 
       true ->
@@ -108,7 +140,7 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in("receipt:delivered", payload, socket) when is_map(payload) do
+  defp run("receipt:delivered", payload, socket) when is_map(payload) do
     with {:ok, message_id} <- message_id(payload) do
       case Chat.mark_delivered(message_id, socket.assigns.user_id, socket.assigns.room_id) do
         {:ok, _receipt} ->
@@ -130,7 +162,7 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in("receipt:read", payload, socket) when is_map(payload) do
+  defp run("receipt:read", payload, socket) when is_map(payload) do
     with {:ok, message_id} <- message_id(payload) do
       case Chat.mark_read(message_id, socket.assigns.user_id, socket.assigns.room_id) do
         {:ok, receipt} ->
@@ -145,7 +177,7 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in("message:edit", payload, socket) when is_map(payload) do
+  defp run("message:edit", payload, socket) when is_map(payload) do
     with {:ok, message_id} <- message_id(payload),
          {:ok, params} <- MessageParams.edit(payload, message_id),
          {:ok, msg} <- Chat.edit_message(socket.assigns.user_id, socket.assigns.room_id, params) do
@@ -155,7 +187,7 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in("message:delete", payload, socket) when is_map(payload) do
+  defp run("message:delete", payload, socket) when is_map(payload) do
     with {:ok, message_id} <- message_id(payload),
          {:ok, params} <- MessageParams.delete(payload, message_id),
          {:ok, msg} <-
@@ -166,7 +198,7 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in("message:hide", payload, socket) when is_map(payload) do
+  defp run("message:hide", payload, socket) when is_map(payload) do
     with {:ok, message_id} <- message_id(payload) do
       case Chat.hide_message(message_id, socket.assigns.user_id, socket.assigns.room_id) do
         {:ok, _} -> {:reply, {:ok, %{}}, socket}
@@ -177,9 +209,8 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in("reaction:set", payload, socket) when is_map(payload) do
-    with :ok <- Narada.RateLimit.check(socket.assigns.user_id, :reaction),
-         {:ok, message_id} <- message_id(payload),
+  defp run("reaction:set", payload, socket) when is_map(payload) do
+    with {:ok, message_id} <- message_id(payload),
          {:ok, params} <- MessageParams.reaction(payload, message_id),
          {:ok, state} <-
            Chat.set_reaction(socket.assigns.user_id, socket.assigns.room_id, params) do
@@ -189,10 +220,10 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
-  def handle_in(event, _payload, socket) when event in @client_events,
+  defp run(event, _payload, socket) when event in @client_events,
     do: error_reply(:invalid_payload, socket)
 
-  def handle_in(_event, _payload, socket), do: error_reply(:unknown_event, socket)
+  defp run(_event, _payload, socket), do: error_reply(:unknown_event, socket)
 
   defp error_reply(reason, socket),
     do: {:reply, {:error, ErrorJSON.from_reason(reason)}, socket}

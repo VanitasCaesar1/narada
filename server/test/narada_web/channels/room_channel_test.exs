@@ -428,6 +428,86 @@ defmodule NaradaWeb.RoomChannelTest do
     end
   end
 
+  describe "rate limits" do
+    defp exhaust(user_id, class) do
+      for _ <- 1..Narada.Limits.rate_limit(class), do: Narada.RateLimit.check(user_id, class)
+    end
+
+    setup %{room: room, u1: u1} do
+      {:ok, socket} = connect(UserSocket, %{}, socket_params(u1))
+      {:ok, _, socket} = subscribe_and_join(socket, "room:#{room.id}", %{})
+      {:ok, message} = Chat.send_message(room.id, u1, %Send{body: "hi"})
+      %{socket: socket, message_id: message.id}
+    end
+
+    test "event_classes maps every room event to a class" do
+      assert NaradaWeb.RoomChannel.event_classes() == %{
+               "message:send" => :send,
+               "reaction:set" => :reaction,
+               "typing" => :typing,
+               "message:edit" => :write,
+               "message:delete" => :write,
+               "message:hide" => :write,
+               "receipt:read" => :receipt,
+               "receipt:delivered" => :receipt
+             }
+    end
+
+    test "a limited write event replies rate_limited", ctx do
+      exhaust(ctx.u1, :write)
+
+      for event <- ["message:edit", "message:delete", "message:hide"] do
+        ref = push(ctx.socket, event, %{"message_id" => ctx.message_id})
+        assert_reply ref, :error, error
+        assert %{"code" => "rate_limited", "details" => %{"retry_after" => _}} = wire(error)
+      end
+    end
+
+    test "a limited read receipt replies rate_limited", ctx do
+      exhaust(ctx.u1, :receipt)
+      ref = push(ctx.socket, "receipt:read", %{"message_id" => ctx.message_id})
+      assert_reply ref, :error, error
+      assert %{"code" => "rate_limited"} = wire(error)
+    end
+
+    test "a limited delivered receipt and a limited typing are dropped silently", ctx do
+      exhaust(ctx.u1, :receipt)
+      exhaust(ctx.u1, :typing)
+
+      ref = push(ctx.socket, "receipt:delivered", %{"message_id" => ctx.message_id})
+      assert_reply ref, :ok, %{}
+
+      ref = push(ctx.socket, "typing", %{"typing" => true})
+      assert_reply ref, :ok, %{}
+    end
+
+    test "send and reaction are still limited", ctx do
+      exhaust(ctx.u1, :send)
+      exhaust(ctx.u1, :reaction)
+
+      ref = push(ctx.socket, "message:send", send_body("x"))
+      assert_reply ref, :error, error
+      assert %{"code" => "rate_limited"} = wire(error)
+
+      ref =
+        push(ctx.socket, "reaction:set", %{
+          "message_id" => ctx.message_id,
+          "emoji" => "👍",
+          "present" => true,
+          "operation_id" => Ecto.UUID.generate()
+        })
+
+      assert_reply ref, :error, error
+      assert %{"code" => "rate_limited"} = wire(error)
+    end
+
+    test "events in an unlimited class still run", ctx do
+      exhaust(ctx.u1, :send)
+      ref = push(ctx.socket, "receipt:read", %{"message_id" => ctx.message_id})
+      assert_reply ref, :ok, %{}
+    end
+  end
+
   defp direct_room(label, u1, u2) do
     {:ok, direct_room_fixture(u1, u2, %{external_key: "dm-#{label}-#{Ecto.UUID.generate()}"})}
   end

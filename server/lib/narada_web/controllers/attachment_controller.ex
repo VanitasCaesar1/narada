@@ -6,8 +6,6 @@ defmodule NaradaWeb.AttachmentController do
 
   action_fallback NaradaWeb.FallbackController
 
-  plug NaradaWeb.Plugs.RateLimit, [action: :upload] when action in [:allocate]
-
   def allocate(conn, %{"room_id" => room_id, "files" => files}) do
     case Attachments.allocate(room_id, conn.assigns.current_user_id, files) do
       {:ok, sessions} ->

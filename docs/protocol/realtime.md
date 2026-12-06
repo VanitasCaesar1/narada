@@ -190,7 +190,7 @@ Which operations are on which transport:
 **Typing.** Send `{"typing": true}` when the user starts typing and again every few seconds
 while they keep typing; send `{"typing": false}` when they stop. The server stops showing
 someone as typing when they send a message or disconnect. A repeated `false` and typing
-beyond the `typing` rate limit are answered with `{}` and ignored.
+beyond the `typing` rate limit are answered with `{}` and ignored, with no error.
 
 ## Join replies
 
@@ -382,9 +382,23 @@ Read the numbers from `GET /api/v1/server`; do not hardcode them.
   limits before sending, and never resend automatically after a 1009 close.
 - `socket_max_channels`: the most topics one socket can join.
 - `presence_query_max_user_ids`: the largest `user_ids` list of a presence join or `query`.
-- `rate_limits`: requests per user per minute for `send`, `reaction`, `upload` and `typing`
-  (`0` means unlimited). Over the limit, `message:send` and `reaction:set` reply
-  `rate_limited` with `details.retry_after`; `typing` is dropped without an error.
+- `rate_limits`: requests per user per minute for the classes `send`, `reaction`, `upload`,
+  `typing`, `read`, `write`, `sync`, `socket_ticket`, `receipt` and `presence` (`0` means
+  unlimited). HTTP and socket requests of a class share one count. Socket events count as
+  follows:
+
+  | Event | Class |
+  |---|---|
+  | `message:send` | `send` |
+  | `reaction:set` | `reaction` |
+  | `typing` | `typing` |
+  | `message:edit`, `message:delete`, `message:hide` | `write` |
+  | `receipt:read`, `receipt:delivered` | `receipt` |
+  | presence `query`, `intent:set`, `activity:set` | `presence` |
+
+  Over the limit, an event replies `rate_limited` with `details.retry_after`, except
+  `typing` and `receipt:delivered`: they are dropped and answered with `{}`, because clients
+  resend both. A dropped `receipt:delivered` is covered by the next one.
 
 ## What other members can see
 

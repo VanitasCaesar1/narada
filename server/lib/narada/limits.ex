@@ -18,11 +18,34 @@ defmodule Narada.Limits do
     application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
     application/vnd.openxmlformats-officedocument.presentationml.presentation
   )
-  @rate_limits %{send: 40, reaction: 60, upload: 20, typing: 60}
+  @rate_limits %{
+    send: 40,
+    reaction: 60,
+    upload: 20,
+    typing: 60,
+    read: 600,
+    write: 120,
+    sync: 120,
+    socket_ticket: 30,
+    receipt: 600,
+    presence: 60
+  }
 
   @doc "The actions that have a rate limit."
   @spec rate_limit_actions() :: [atom()]
-  def rate_limit_actions, do: [:send, :reaction, :upload, :typing]
+  def rate_limit_actions,
+    do: [
+      :send,
+      :reaction,
+      :upload,
+      :typing,
+      :read,
+      :write,
+      :sync,
+      :socket_ticket,
+      :receipt,
+      :presence
+    ]
 
   @doc "The largest upload, in bytes."
   @spec upload_max_bytes() :: pos_integer()

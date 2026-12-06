@@ -76,6 +76,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -137,6 +143,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -183,6 +195,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -224,6 +242,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: 'Errors: `room_not_found`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -297,6 +321,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -338,6 +368,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: 'Errors: `room_not_found`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -411,6 +447,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -450,6 +492,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: 'Errors: `last_admin`, `direct_members_fixed`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -633,6 +681,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -705,6 +759,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: 'Errors: `cursor_below_floor`, `cursor_after_high_water`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -811,6 +871,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -889,6 +955,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: 'Errors: `validation_failed`, `operation_conflict`, `message_deleted`, `system_message`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -974,6 +1046,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -1013,6 +1091,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: 'Errors: `message_deleted`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -1162,6 +1246,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -1210,6 +1300,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: 'Errors: `account_suspended`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -1269,6 +1365,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: 'Errors: `sync_cursor_expired`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -1340,6 +1442,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -1397,6 +1505,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -1432,6 +1546,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: 'Errors: `account_suspended`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -1499,6 +1619,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '415':
           description: 'Errors: `unsupported_media_type`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -1643,6 +1769,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`, `storage_unavailable`, `storage_not_configured`.'
           content:
@@ -1726,6 +1858,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: 'Errors: `auth_unavailable`.'
           content:
@@ -1767,6 +1905,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: 'Errors: `attachment_not_found`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -1829,6 +1973,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: 'Errors: `system_message`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'Errors: `rate_limited`.'
           content:
             application/json:
               schema:
@@ -2887,12 +3037,18 @@ components:
             rate_limits:
               type: object
               description: "Requests per minute per user and node. `0` means the limit is off. In a cluster each node counts separately, so the effective limit is the number of nodes times the setting."
-              required: [send, reaction, upload, typing]
+              required: [send, reaction, upload, typing, read, write, sync, socket_ticket, receipt, presence]
               properties:
-                send: {type: integer, format: int64, minimum: 0}
-                reaction: {type: integer, format: int64, minimum: 0}
-                upload: {type: integer, format: int64, minimum: 0}
-                typing: {type: integer, format: int64, minimum: 0}
+                send: {type: integer, format: int64, minimum: 0, description: "`POST /rooms/{room_id}/messages`, `message:send`."}
+                reaction: {type: integer, format: int64, minimum: 0, description: "Setting a reaction."}
+                upload: {type: integer, format: int64, minimum: 0, description: "Allocating, completing and attaching uploads."}
+                typing: {type: integer, format: int64, minimum: 0, description: "The `typing` socket event."}
+                read: {type: integer, format: int64, minimum: 0, description: "Reads: server info, room, history, events, search, users, devices, downloads."}
+                write: {type: integer, format: int64, minimum: 0, description: "Edits, deletes, hides, membership, reports, devices and checkpoints."}
+                sync: {type: integer, format: int64, minimum: 0, description: "`GET /sync` and `GET /inbox`."}
+                socket_ticket: {type: integer, format: int64, minimum: 0, description: "`POST /socket-ticket`."}
+                receipt: {type: integer, format: int64, minimum: 0, description: "Read and delivered receipts."}
+                presence: {type: integer, format: int64, minimum: 0, description: "The presence `query`, `intent:set` and `activity:set` events."}
     ErrorResponse:
       type: object
       description: The body of every failed HTTP request.

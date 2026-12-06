@@ -4,6 +4,7 @@ defmodule NaradaWeb.Router do
   pipeline :api do
     plug :accepts, ["json"]
     plug NaradaWeb.AuthPlug
+    plug NaradaWeb.Plugs.RateLimit
   end
 
   pipeline :admin do

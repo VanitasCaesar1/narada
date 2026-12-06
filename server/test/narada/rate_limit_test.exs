@@ -27,6 +27,33 @@ defmodule Narada.RateLimitTest do
     assert List.last(results) == {:error, :rate_limited}
   end
 
+  test "every class has a default and its own count" do
+    assert Narada.Limits.rate_limits() == %{
+             send: 40,
+             reaction: 60,
+             upload: 20,
+             typing: 60,
+             read: 600,
+             write: 120,
+             sync: 120,
+             socket_ticket: 30,
+             receipt: 600,
+             presence: 60
+           }
+
+    assert Enum.sort(RateLimit.actions()) == Enum.sort(Map.keys(Narada.Limits.rate_limits()))
+
+    for {class, limit} <- Narada.Limits.rate_limits() do
+      user = "class-#{class}-#{System.unique_integer([:positive])}"
+      results = for _ <- 1..(limit + 1), do: RateLimit.check(user, class)
+      assert Enum.count(results, &(&1 == :ok)) == limit
+      assert List.last(results) == {:error, :rate_limited}
+
+      other = Enum.find(RateLimit.actions(), &(&1 != class))
+      assert RateLimit.check(user, other) == :ok
+    end
+  end
+
   test "retry_after is the whole seconds left in the window, at least 1" do
     assert RateLimit.retry_after(0) == 60
     assert RateLimit.retry_after(1) == 60

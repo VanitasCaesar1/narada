@@ -1,7 +1,7 @@
 defmodule Narada.RateLimit do
   @moduledoc """
-  Per-user rate limits for writes (sends, reactions, uploads, typing), shared by the socket and
-  REST. Fixed one-minute windows counted with `:ets.update_counter/4` on a public table, so a
+  Per-user rate limits by class (see `Narada.Limits.rate_limit_actions/0`), shared by the socket
+  and REST. Fixed one-minute windows counted with `:ets.update_counter/4` on a public table, so a
   check never queues behind a GenServer. The process only owns the table and sweeps old windows.
   """
   use GenServer
