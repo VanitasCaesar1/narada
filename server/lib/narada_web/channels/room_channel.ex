@@ -2,10 +2,11 @@ defmodule NaradaWeb.RoomChannel do
   use NaradaWeb, :channel
   alias Narada.Chat
   alias Narada.Ledger
-  alias NaradaWeb.{ErrorJSON, MessageJSON, MessageParams, Params, RoomJSON}
+  alias Narada.Timestamp
+  alias NaradaWeb.{ErrorJSON, MessageJSON, MessageParams, Params, Realtime, RoomJSON}
   alias NaradaWeb.Presence
 
-  @client_events ~w(message:send typing receipt:delivered receipt:read message:edit message:delete message:hide reaction:toggle reaction:set)
+  @client_events Realtime.client_events()["room"]
 
   @impl true
   def join("room:" <> room_id, _payload, socket) do
@@ -15,8 +16,10 @@ defmodule NaradaWeb.RoomChannel do
     # unknown room, so the join is answered with an error instead of crashing in member?/2.
     with {:ok, room_id} <- cast_id(room_id, :room_not_found),
          true <- Chat.member?(room_id, user_id) || {:error, :not_member},
-         {:ok, metadata} <- Ledger.join_metadata(room_id, user_id) do
-      :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(room_id))
+         # Subscribe before reading the join metadata: an event committed during the join is
+         # then either pushed or at or below the reply's `high_water_sequence`.
+         :ok <- Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(room_id)),
+         {:ok, metadata} <- join_metadata(room_id, user_id) do
       send(self(), :after_join)
       {:ok, RoomJSON.join_reply(metadata), assign(socket, :room_id, room_id)}
     else
@@ -24,11 +27,22 @@ defmodule NaradaWeb.RoomChannel do
     end
   end
 
+  defp join_metadata(room_id, user_id) do
+    case Ledger.join_metadata(room_id, user_id) do
+      {:ok, _metadata} = ok ->
+        ok
+
+      {:error, _reason} = error ->
+        Phoenix.PubSub.unsubscribe(Narada.PubSub, Chat.topic(room_id))
+        error
+    end
+  end
+
   @impl true
   def handle_info(:after_join, socket) do
     {:ok, _} =
       Presence.track(socket, socket.assigns.user_id, %{
-        online_at: System.system_time(:second),
+        online_at: Timestamp.encode(DateTime.utc_now()),
         typing: false
       })
 
@@ -36,7 +50,12 @@ defmodule NaradaWeb.RoomChannel do
     {:noreply, socket}
   end
 
-  def handle_info({"member.removed" = event, %{user_id: user_id} = payload}, socket)
+  # The member's own `membership.left` is the last thing its channel pushes.
+  def handle_info(
+        {"room.event" = event,
+         %{type: "membership.left", payload: %{"user_id" => user_id}} = payload},
+        socket
+      )
       when user_id == socket.assigns.user_id do
     push(socket, event, payload)
     {:stop, :normal, socket}
@@ -57,7 +76,7 @@ defmodule NaradaWeb.RoomChannel do
 
   defp set_typing(socket, typing) do
     Presence.update(socket, socket.assigns.user_id, fn meta -> Map.put(meta, :typing, typing) end)
-    broadcast_from!(socket, "typing", %{user_id: socket.assigns.user_id, typing: typing})
+    Realtime.typing(socket, socket.assigns.user_id, typing)
     assign(socket, :typing, typing)
   end
 
@@ -151,29 +170,6 @@ defmodule NaradaWeb.RoomChannel do
     with {:ok, message_id} <- message_id(payload) do
       case Chat.hide_message(message_id, socket.assigns.user_id, socket.assigns.room_id) do
         {:ok, _} -> {:reply, {:ok, %{}}, socket}
-        {:error, reason} -> error_reply(reason, socket)
-      end
-    else
-      {:error, reason} -> error_reply(reason, socket)
-    end
-  end
-
-  def handle_in("reaction:toggle", payload, socket) when is_map(payload) do
-    with :ok <- Narada.RateLimit.check(socket.assigns.user_id, :reaction),
-         {:ok, message_id} <- message_id(payload),
-         {:ok, emoji} <-
-           Params.fetch(payload, "emoji", :string,
-             required: true,
-             min: 1,
-             reason: :invalid_payload
-           ) do
-      case Chat.toggle_reaction(
-             message_id,
-             socket.assigns.user_id,
-             emoji,
-             socket.assigns.room_id
-           ) do
-        {:ok, _} -> {:reply, :ok, socket}
         {:error, reason} -> error_reply(reason, socket)
       end
     else

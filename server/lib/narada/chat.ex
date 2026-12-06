@@ -22,8 +22,8 @@ defmodule Narada.Chat do
   }
 
   alias Narada.{Accounts, Ledger, Policy, Presence, Push, Sync}
-  alias NaradaWeb.{MemberJSON, Params, ReceiptJSON, RoomJSON}
-  alias Phoenix.PubSub
+  alias Narada.Ledger.EventType
+  alias NaradaWeb.{Params, Realtime}
 
   @max_members 100
   @topic_prefix "chat:room:"
@@ -282,13 +282,7 @@ defmodule Narada.Chat do
               sequence: ledger.sequence,
               type: "room.updated",
               actor_id: Accounts.system_user_id(),
-              payload: %{
-                room_id: room_id,
-                name: updated.name,
-                frozen: updated.frozen,
-                send_until: updated.send_until && DateTime.to_iso8601(updated.send_until),
-                changed: changed
-              }
+              payload: EventType.room_updated(updated, changed)
             })
 
           member_ids = active_member_ids(Repo, room_id)
@@ -681,12 +675,6 @@ defmodule Narada.Chat do
 
         case add_membership_epoch(room, member_attrs, actor_id: Accounts.system_user_id()) do
           {:ok, member} ->
-            broadcast(
-              room.id,
-              "member.added",
-              member |> MemberJSON.member() |> Map.put(:room_id, room.id)
-            )
-
             broadcast_inbox_update(member.user_id, room.id, "member.added")
             {:ok, member, :added}
 
@@ -711,10 +699,10 @@ defmodule Narada.Chat do
   end
 
   defp do_update_member(room, member, attrs, role, blocked) do
-    flags =
-      [role: role != member.role, send_blocked: blocked != member.send_blocked]
-      |> Enum.filter(&elem(&1, 1))
-      |> Enum.map(&Atom.to_string(elem(&1, 0)))
+    # Only a role change is a ledger event. A change of `send_blocked` alone reaches clients
+    # as `send_blocked` errors and in the room's policy.
+    role_changed? = role != member.role
+    changed? = role_changed? or blocked != member.send_blocked
 
     profile =
       %{}
@@ -729,7 +717,7 @@ defmodule Narada.Chat do
         profile_value(attrs, :avatar_url, member.avatar_url)
       )
 
-    if flags == [] and map_size(profile) == 0 do
+    if not changed? and map_size(profile) == 0 do
       {:ok, member, :updated}
     else
       result =
@@ -749,34 +737,43 @@ defmodule Narada.Chat do
           if sole_admin? and role != "admin", do: Repo.rollback(:last_admin)
 
           {current, locked} =
-            if flags == [] do
-              {current, locked}
-            else
-              {:ok, ledger} =
-                Ledger.allocate(
-                  Repo,
-                  locked,
-                  Ledger.fingerprint(%{
-                    user_id: current.user_id,
-                    role: role,
-                    send_blocked: blocked
-                  })
-                )
+            cond do
+              not changed? ->
+                {current, locked}
 
-              updated =
-                current
-                |> RoomMember.changeset(%{role: role, send_blocked: blocked})
-                |> Repo.update!()
+              role_changed? ->
+                {:ok, ledger} =
+                  Ledger.allocate(
+                    Repo,
+                    locked,
+                    Ledger.fingerprint(%{
+                      user_id: current.user_id,
+                      role: role,
+                      send_blocked: blocked
+                    })
+                  )
 
-              {:ok, _} =
-                insert_member_event(
-                  ledger,
-                  "membership.updated",
-                  member_payload(updated) |> Map.put(:changed, flags)
-                )
+                updated =
+                  current
+                  |> RoomMember.changeset(%{role: role, send_blocked: blocked})
+                  |> Repo.update!()
 
-              {:ok, _} = Sync.append(Repo, updated.user_id, room.id, "membership.updated")
-              {updated, ledger.room}
+                {:ok, _} =
+                  insert_member_event(
+                    ledger,
+                    "membership.updated",
+                    EventType.membership_updated(updated, ["role"])
+                  )
+
+                {:ok, _} = Sync.append(Repo, updated.user_id, room.id, "membership.updated")
+                {updated, ledger.room}
+
+              true ->
+                updated =
+                  current |> RoomMember.changeset(%{send_blocked: blocked}) |> Repo.update!()
+
+                {:ok, _} = Sync.append(Repo, updated.user_id, room.id, "membership.updated")
+                {updated, locked}
             end
 
           current =
@@ -787,7 +784,11 @@ defmodule Narada.Chat do
               updated = current |> RoomMember.changeset(profile) |> Repo.update!()
 
               {:ok, _} =
-                insert_member_event(ledger, "membership.profile_updated", member_payload(updated))
+                insert_member_event(
+                  ledger,
+                  "membership.profile_updated",
+                  EventType.membership(updated)
+                )
 
               updated
             end
@@ -801,7 +802,7 @@ defmodule Narada.Chat do
         {:ok, updated} ->
           Ledger.dispatch(room.id)
 
-          if flags != [],
+          if changed?,
             do: broadcast_inbox_update(updated.user_id, room.id, "membership.updated")
 
           {:ok, updated, :updated}
@@ -826,78 +827,9 @@ defmodule Narada.Chat do
   defp maybe_put_profile(acc, key, _cur, next), do: Map.put(acc, key, next)
 
   def remove_member(room_id, actor_id, target_user_id) do
-    with {:ok, room_id} <- cast_id(room_id, :room_not_found),
-         {:ok, member} <-
-           Repo.transact(fn -> leave_room(room_id, actor_id, target_user_id) end) do
-      Ledger.dispatch(room_id)
-
-      broadcast(room_id, "member.removed", %{
-        room_id: room_id,
-        user_id: member.user_id,
-        actor_id: actor_id
-      })
-
-      {:ok, member}
+    with {:ok, room_id} <- cast_id(room_id, :room_not_found) do
+      end_membership(room_id, actor_id, target_user_id, nil)
     end
-  end
-
-  # The caller's membership is checked before the target is looked up, so a non-member learns
-  # nothing about who is in the room.
-  defp leave_room(room_id, actor_id, target_user_id) do
-    room = Repo.one(from r in Room, where: r.id == ^room_id, lock: "FOR UPDATE")
-
-    members =
-      RoomMember
-      |> where([member], member.room_id == ^room_id and is_nil(member.left_sequence))
-      |> lock("FOR UPDATE")
-      |> Repo.all()
-
-    actor = Enum.find(members, &(&1.user_id == actor_id))
-    target = Enum.find(members, &(&1.user_id == target_user_id))
-    action = if actor_id == target_user_id, do: :leave, else: :remove_member
-
-    with %Room{} <- room || {:error, :room_not_found},
-         %RoomMember{} <- actor || {:error, :not_member},
-         :ok <- if(room.kind == "group", do: :ok, else: {:error, :not_group}),
-         %RoomMember{} <- target || {:error, :target_not_member},
-         :ok <- Policy.authorize(room, actor, action),
-         :ok <- check_not_last_admin(target, members),
-         {:ok, ledger} <-
-           Ledger.allocate(
-             Repo,
-             room,
-             Ledger.fingerprint(%{actor_id: actor_id, target_user_id: target_user_id})
-           ),
-         member =
-           target |> RoomMember.changeset(%{left_sequence: ledger.sequence}) |> Repo.update!(),
-         {:ok, _event} <-
-           Ledger.insert_event(Repo, %{
-             room_id: room.id,
-             sequence: ledger.sequence,
-             type: "membership.left",
-             actor_id: actor_id,
-             payload: member_payload(member)
-           }),
-         {:ok, _} <-
-           Sync.append(
-             Repo,
-             member.user_id,
-             room.id,
-             "membership.left",
-             %{"removed" => true, "generation" => member.generation}
-           ),
-         remaining_member_ids =
-           members |> Enum.reject(&(&1.user_id == member.user_id)) |> Enum.map(& &1.user_id),
-         {:ok, _} <- Sync.append_many(Repo, remaining_member_ids, room.id, "room.head"),
-         {:ok, _job} <- Ledger.enqueue_dispatch(Repo, room.id) do
-      {:ok, member}
-    end
-  end
-
-  defp check_not_last_admin(target, members) do
-    if target.role == "admin" and Enum.count(members, &(&1.role == "admin")) == 1,
-      do: {:error, :last_admin},
-      else: :ok
   end
 
   @doc """
@@ -906,84 +838,105 @@ defmodule Narada.Chat do
   channel stops. Returns `{:ok, :removed | :already_absent}`.
   """
   def remove_member_by_admin(room_id, user_id, reason) do
-    result =
-      Repo.transaction(fn ->
-        room = Repo.one(from r in Room, where: r.id == ^room_id, lock: "FOR UPDATE")
-
-        cond do
-          is_nil(room) ->
-            Repo.rollback(:room_not_found)
-
-          room.kind == "direct" ->
-            Repo.rollback(:direct_members_fixed)
-
-          true ->
-            remove_locked_member(room, user_id, reason)
-        end
-      end)
-
-    case result do
-      {:ok, :already_absent} ->
-        {:ok, :already_absent}
-
-      {:ok, {:removed, member}} ->
-        Ledger.dispatch(room_id)
-
-        broadcast(room_id, "member.removed", %{
-          room_id: room_id,
-          user_id: member.user_id,
-          actor_id: nil,
-          reason: reason
-        })
-
-        {:ok, :removed}
-
-      {:error, reason} ->
-        {:error, reason}
+    case end_membership(room_id, :host, user_id, reason) do
+      {:ok, _member} -> {:ok, :removed}
+      {:error, :target_not_member} -> {:ok, :already_absent}
+      {:error, _} = error -> error
     end
   end
 
-  defp remove_locked_member(room, user_id, reason) do
-    members =
-      RoomMember
-      |> where([m], m.room_id == ^room.id and is_nil(m.left_sequence))
-      |> lock("FOR UPDATE")
-      |> Repo.all()
+  @doc """
+  Ends a membership: the member leaves, a room admin removes them, or the host does. All
+  three write one `membership.left` through here. `actor` is the acting user's id or `:host`.
 
-    case Enum.find(members, &(&1.user_id == user_id)) do
-      nil ->
-        :already_absent
+  The payload's `cause` is `"left"`, `"removed"` or `"removed_by_host"`. `reason` is the
+  host's optional free text and is kept for `:host` only. The caller's membership is checked
+  before the target is looked up, so a non-member learns nothing about who is in the room.
+  """
+  @spec end_membership(String.t(), String.t() | :host, String.t(), String.t() | nil) ::
+          {:ok, %RoomMember{}} | {:error, term()}
+  def end_membership(room_id, actor, target_user_id, reason) do
+    result =
+      Repo.transact(fn ->
+        room = Repo.one(from r in Room, where: r.id == ^room_id, lock: "FOR UPDATE")
 
-      %RoomMember{} = target ->
-        if target.role == "admin" and Enum.count(members, &(&1.role == "admin")) == 1,
-          do: Repo.rollback(:last_admin)
+        members =
+          RoomMember
+          |> where([member], member.room_id == ^room_id and is_nil(member.left_sequence))
+          |> lock("FOR UPDATE")
+          |> Repo.all()
 
-        {:ok, ledger} =
-          Ledger.allocate(Repo, room, Ledger.fingerprint(%{user_id: user_id, reason: reason}))
+        actor_member = actor != :host && Enum.find(members, &(&1.user_id == actor))
+        target = Enum.find(members, &(&1.user_id == target_user_id))
 
-        member =
-          target |> RoomMember.changeset(%{left_sequence: ledger.sequence}) |> Repo.update!()
+        with %Room{} <- room || {:error, :room_not_found},
+             :ok <- check_remover(room, actor, actor_member),
+             %RoomMember{} <- target || {:error, :target_not_member},
+             :ok <- authorize_end(room, actor, actor_member, target),
+             :ok <- check_not_last_admin(target, members),
+             {cause, actor_id, reason} = end_details(actor, target, reason),
+             {:ok, ledger} <-
+               Ledger.allocate(
+                 Repo,
+                 room,
+                 Ledger.fingerprint(%{actor_id: actor_id, target_user_id: target_user_id})
+               ),
+             member =
+               target
+               |> RoomMember.changeset(%{left_sequence: ledger.sequence})
+               |> Repo.update!(),
+             {:ok, _event} <-
+               Ledger.insert_event(Repo, %{
+                 room_id: room.id,
+                 sequence: ledger.sequence,
+                 type: "membership.left",
+                 actor_id: actor_id,
+                 payload: EventType.membership_left(member, cause, reason)
+               }),
+             {:ok, _} <-
+               Sync.append(Repo, member.user_id, room.id, "membership.left", %{
+                 "removed" => true,
+                 "generation" => member.generation,
+                 "cause" => cause
+               }),
+             remaining_ids =
+               for(m <- members, m.user_id != member.user_id, do: m.user_id),
+             {:ok, _} <- Sync.append_many(Repo, remaining_ids, room.id, "room.head"),
+             {:ok, _job} <- Ledger.enqueue_dispatch(Repo, room.id) do
+          {:ok, member}
+        end
+      end)
 
-        {:ok, _event} =
-          insert_member_event(ledger, "membership.revoked", %{
-            room_id: room.id,
-            user_id: member.user_id,
-            generation: member.generation,
-            reason: reason
-          })
-
-        {:ok, _} =
-          Sync.append(Repo, member.user_id, room.id, "membership.left", %{
-            "removed" => true,
-            "generation" => member.generation,
-            "reason" => reason
-          })
-
-        remaining = for m <- members, m.user_id != member.user_id, do: m.user_id
-        {:ok, _} = Sync.append_many(Repo, remaining, room.id, "room.head")
-        {:ok, _job} = Ledger.enqueue_dispatch(Repo, room.id)
-        {:removed, member}
+    with {:ok, member} <- result do
+      Ledger.dispatch(room_id)
+      {:ok, member}
     end
+  end
+
+  # The host may act in a group only; a member may remove others in a group only.
+  defp check_remover(%Room{kind: "direct"}, :host, _), do: {:error, :direct_members_fixed}
+  defp check_remover(_room, :host, _), do: :ok
+  defp check_remover(_room, _actor, nil), do: {:error, :not_member}
+  defp check_remover(%Room{kind: "group"}, _actor, _member), do: :ok
+  defp check_remover(_room, _actor, _member), do: {:error, :not_group}
+
+  defp authorize_end(_room, :host, _actor_member, _target), do: :ok
+
+  defp authorize_end(room, actor, actor_member, target) do
+    action = if actor == target.user_id, do: :leave, else: :remove_member
+    Policy.authorize(room, actor_member, action)
+  end
+
+  defp end_details(:host, _target, reason),
+    do: {"removed_by_host", Accounts.system_user_id(), reason}
+
+  defp end_details(actor, target, _reason) when actor == target.user_id, do: {"left", actor, nil}
+  defp end_details(actor, _target, _reason), do: {"removed", actor, nil}
+
+  defp check_not_last_admin(target, members) do
+    if target.role == "admin" and Enum.count(members, &(&1.role == "admin")) == 1,
+      do: {:error, :last_admin},
+      else: :ok
   end
 
   @doc """
@@ -1375,7 +1328,7 @@ defmodule Narada.Chat do
                   "message.edited",
                   user_id,
                   updated,
-                  message_payload(updated)
+                  EventType.message(updated)
                 )
 
               redact_earlier_events!(updated, ledger.sequence)
@@ -1441,16 +1394,15 @@ defmodule Narada.Chat do
               from(reaction in Reaction, where: reaction.message_id == ^updated.id)
               |> Repo.delete_all()
 
-              payload = %{
-                id: updated.id,
-                room_id: updated.room_id,
-                sequence: updated.sequence,
-                revision: updated.revision,
-                last_event_sequence: updated.last_event_sequence,
-                deleted_at: updated.deleted_at
-              }
+              event =
+                insert_event!(
+                  ledger,
+                  "message.deleted",
+                  user_id,
+                  updated,
+                  EventType.message_deleted(updated)
+                )
 
-              event = insert_event!(ledger, "message.deleted", user_id, updated, payload)
               redact_earlier_events!(updated, ledger.sequence)
               refresh_unread_counts!(room.id)
               append_room_sync!(room.id, "room.head")
@@ -1708,16 +1660,16 @@ defmodule Narada.Chat do
         |> Message.changeset(%{last_event_sequence: ledger.sequence})
         |> Repo.update!()
 
-      payload = %{
-        message_id: message_id,
-        user_id: user_id,
-        emoji: emoji,
-        op: if(present, do: "add", else: "remove"),
-        last_event_sequence: ledger.sequence
-      }
-
       type = if(present, do: "reaction.added", else: "reaction.removed")
-      event = insert_event!(ledger, type, user_id, updated, payload)
+
+      event =
+        insert_event!(
+          ledger,
+          type,
+          user_id,
+          updated,
+          EventType.reaction(message_id, user_id, emoji)
+        )
 
       record_operation!(operation_id, "reaction.set", user_id, updated, ledger, event, %{
         "present" => present
@@ -1727,14 +1679,6 @@ defmodule Narada.Chat do
       enqueue_dispatch!(room.id)
       {:ok, {if(present, do: :added, else: :removed), false}}
     end
-  end
-
-  def toggle_reaction(message_id, user_id, emoji, expected_room_id) do
-    set_reaction(user_id, expected_room_id, %MessageParams.Reaction{
-      message_id: message_id,
-      emoji: emoji,
-      present: not reaction_present?(message_id, user_id, emoji)
-    })
   end
 
   def mark_delivered(message_id, user_id, expected_room_id \\ nil) do
@@ -1810,32 +1754,13 @@ defmodule Narada.Chat do
           {:ok, _} = Sync.append(Repo, user_id, message.room_id, "read.updated")
 
           case upsert_receipt(message_id, user_id, :read_at) do
-            {:ok, receipt} -> {receipt, cursor, unread_count}
+            {:ok, receipt} -> {receipt, cursor}
             {:error, reason} -> Repo.rollback(reason)
           end
         end)
 
-      with {:ok, {receipt, cursor, unread_count}} <- result do
-        high_water_sequence = Repo.get!(Room, message.room_id).high_water_sequence
-
-        broadcast(
-          message.room_id,
-          "receipt.read",
-          ReceiptJSON.watermark(%{
-            room_id: message.room_id,
-            user_id: user_id,
-            last_read_sequence: cursor
-          })
-        )
-
-        broadcast(message.room_id, "unread.updated", %{
-          room_id: message.room_id,
-          user_id: user_id,
-          unread_count: unread_count,
-          last_read_sequence: cursor,
-          high_water_sequence: high_water_sequence
-        })
-
+      with {:ok, {receipt, cursor}} <- result do
+        Realtime.receipt_read(message.room_id, %{user_id: user_id, last_read_sequence: cursor})
         broadcast_inbox_update(user_id, message.room_id, "receipt.read")
         {:ok, receipt}
       end
@@ -1953,7 +1878,7 @@ defmodule Narada.Chat do
           type: "message.created",
           actor_id: sender_id,
           message_id: message.id,
-          payload: message_payload(message)
+          payload: EventType.message(message)
         })
       end
     end)
@@ -2257,13 +2182,7 @@ defmodule Narada.Chat do
       {:ok, receipt} when field == :delivered_at ->
         msg = Repo.get(Message, message_id)
 
-        if msg,
-          do:
-            broadcast(
-              msg.room_id,
-              "receipt.delivered",
-              ReceiptJSON.receipt(receipt, msg.room_id)
-            )
+        if msg, do: Realtime.receipt_delivered(msg.room_id, receipt)
 
       _ ->
         :ok
@@ -2338,7 +2257,7 @@ defmodule Narada.Chat do
                 sequence: ledger.sequence,
                 type: "membership.joined",
                 actor_id: Keyword.get(opts, :actor_id),
-                payload: member_payload(member)
+                payload: EventType.membership(member)
               })
 
             active_ids = Enum.map(active_members, & &1.user_id)
@@ -2366,10 +2285,6 @@ defmodule Narada.Chat do
       limit: 1
     )
     |> Repo.one()
-  end
-
-  defp broadcast(room_id, event, payload) do
-    PubSub.broadcast(Narada.PubSub, topic(room_id), {event, payload})
   end
 
   defp finish_message_mutation({:ok, {message, replay?}}, room_id, inbox_reason) do
@@ -2402,7 +2317,7 @@ defmodule Narada.Chat do
         set: [
           payload:
             fragment(
-              "? || jsonb_build_object('body', NULL, 'custom', '{}'::jsonb)",
+              "? || jsonb_build_object('body', NULL, 'custom', '{}'::jsonb, 'redacted', true)",
               event.payload
             )
         ]
@@ -2492,46 +2407,6 @@ defmodule Narada.Chat do
   defp reaction_result(%{"present" => true}), do: :added
   defp reaction_result(%{"present" => false}), do: :removed
   defp reaction_result(_result), do: :unchanged
-
-  # The `payload` stored for `message.created` and `message.edited`: today's map with string
-  # keys, until `Narada.Ledger.EventType` builds the payloads.
-  defp message_payload(%Message{} = message) do
-    %{
-      "id" => message.id,
-      "room_id" => message.room_id,
-      "sender_id" => message.sender_id,
-      "body" => message.body,
-      "type" => message.type,
-      "custom" => message.custom,
-      "silent" => message.silent,
-      "client_message_id" => message.client_message_id,
-      "reply_to_id" => message.reply_to_id,
-      "edited_at" => message.edited_at,
-      "deleted_at" => message.deleted_at,
-      "sequence" => message.sequence,
-      "revision" => message.revision,
-      "last_event_sequence" => message.last_event_sequence,
-      "inserted_at" => message.inserted_at,
-      "reactions" => [],
-      "receipts" => []
-    }
-  end
-
-  defp member_payload(%RoomMember{} = member) do
-    %{
-      room_id: member.room_id,
-      user_id: member.user_id,
-      role: member.role,
-      display_name: member.display_name,
-      avatar_url: member.avatar_url,
-      generation: member.generation,
-      joined_sequence: member.joined_sequence,
-      left_sequence: member.left_sequence,
-      history_start_sequence: member.history_start_sequence,
-      last_read_sequence: member.last_read_sequence,
-      send_blocked: member.send_blocked
-    }
-  end
 
   defp maybe_preload(nil), do: nil
   defp maybe_preload(room), do: Repo.preload(room, :members)
@@ -2635,15 +2510,7 @@ defmodule Narada.Chat do
     end
   end
 
-  # Until `NaradaWeb.Realtime` takes over the emission, the fan-out renders the room object
-  # itself and adds the reason.
-  defp broadcast_inbox(user_id, row, reason) do
-    PubSub.broadcast(
-      Narada.PubSub,
-      inbox_topic(user_id),
-      {"inbox.updated", row |> RoomJSON.room() |> Map.put(:reason, reason)}
-    )
-  end
+  defp broadcast_inbox(user_id, row, reason), do: Realtime.inbox_updated(user_id, row, reason)
 
   defp validate_member_count(attrs, members) do
     kind = attrs[:kind] || attrs["kind"]

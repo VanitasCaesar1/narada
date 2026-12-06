@@ -1,6 +1,6 @@
 defmodule Narada.ChatTest do
   use Narada.DataCase, async: false
-  alias Narada.Chat.MessageParams.Send
+  alias Narada.Chat.MessageParams.{Reaction, Send}
   alias Narada.Chat
   alias Narada.Ledger
   alias NaradaWeb.RoomJSON
@@ -107,7 +107,7 @@ defmodule Narada.ChatTest do
     assert {:ok, page} = Ledger.history(room.id, u2)
     refute Enum.any?(page.data, &(&1.id == dm_msg.id))
 
-    assert {:ok, _} = Chat.toggle_reaction(msg.id, u2, "👍", room.id)
+    assert {:ok, _} = react(msg.id, u2, room.id)
     assert {:ok, %{data: hits}} = Chat.search_messages_v1(room.id, u1, query: "findme")
     assert Enum.any?(hits, &(&1.id == msg.id))
 
@@ -123,6 +123,47 @@ defmodule Narada.ChatTest do
 
     m2b = Chat.get_member(room.id, u2)
     assert m2b.unread_count == before
+  end
+
+  test "leave and removal write membership.left with their cause", %{u1: u1, u2: u2} do
+    group =
+      group_room_fixture(
+        %{user_id: u1, role: "admin", display_name: "A"},
+        [%{user_id: u2, role: "member", display_name: "B"}],
+        %{name: "G"}
+      )
+
+    third = Ecto.UUID.generate()
+    assert {:ok, _} = Chat.ensure_member(group, %{user_id: third, role: "member"})
+    :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(group.id))
+
+    assert {:ok, _} = Chat.remove_member(group.id, u2, u2)
+    assert {:ok, _} = Chat.remove_member(group.id, u1, third)
+
+    assert_receive {"room.event",
+                    %{type: "membership.left", actor_id: ^u2, payload: %{"user_id" => ^u2} = left}}
+
+    assert left["cause"] == "left"
+    assert left["reason"] == nil
+
+    assert_receive {"room.event",
+                    %{
+                      type: "membership.left",
+                      actor_id: ^u1,
+                      payload: %{"user_id" => ^third} = removed
+                    }}
+
+    assert removed["cause"] == "removed"
+    assert removed["reason"] == nil
+    refute_receive {"member.removed", _}, 50
+
+    sync =
+      Narada.Repo.all(
+        from s in Narada.Sync.UserSyncEvent,
+          where: s.user_id == ^third and s.type == "membership.left"
+      )
+
+    assert [%{payload: %{"removed" => true, "generation" => 1, "cause" => "removed"}}] = sync
   end
 
   test "remove_member broadcasts and enforces admin", %{u1: u1, u2: u2} do
@@ -153,13 +194,21 @@ defmodule Narada.ChatTest do
     assert {:ok, :removed} = Chat.remove_member_by_admin(room.id, member_id, "left the team")
     refute Chat.member?(room.id, member_id)
 
-    assert_receive {"member.removed",
-                    %{room_id: room_id, user_id: ^member_id, reason: "left the team"}}
+    assert_receive {"room.event",
+                    %{
+                      room_id: room_id,
+                      type: "membership.left",
+                      payload: %{
+                        "user_id" => ^member_id,
+                        "cause" => "removed_by_host",
+                        "reason" => "left the team"
+                      }
+                    }}
 
     assert room_id == room.id
 
     assert {:ok, :already_absent} = Chat.remove_member_by_admin(room.id, member_id, "again")
-    refute_receive {"member.removed", %{user_id: ^member_id}}, 100
+    refute_receive {"room.event", %{type: "membership.left"}}, 100
 
     assert {:error, :last_admin} = Chat.remove_member_by_admin(room.id, admin_id, "no admin left")
     assert {:ok, _} = Chat.ensure_member(room, %{user_id: other_id, role: "admin"})
@@ -498,7 +547,7 @@ defmodule Narada.ChatTest do
     assert {:error, :not_permitted} = edit_message(msg.id, u1, room.id, "changed")
     assert {:error, :not_permitted} = delete_message(msg.id, u1, room.id)
     assert {:error, :not_permitted} = Chat.hide_message(msg.id, u2, room.id)
-    assert {:error, :not_permitted} = Chat.toggle_reaction(msg.id, u2, "👍", room.id)
+    assert {:error, :not_permitted} = react(msg.id, u2, room.id)
 
     put_policy_overrides(%{})
     assert {:ok, _} = Chat.set_notifications_muted(room.id, u1, true)
@@ -577,7 +626,7 @@ defmodule Narada.ChatTest do
 
     assert {:error, :not_member} = delete_message(member_message.id, u2, group.id)
     assert {:error, :not_member} = Chat.hide_message(member_message.id, u2, group.id)
-    assert {:error, :not_member} = Chat.toggle_reaction(member_message.id, u2, "👍", group.id)
+    assert {:error, :not_member} = react(member_message.id, u2, group.id)
 
     dm = direct_room_fixture(u1, u2)
 
@@ -587,7 +636,7 @@ defmodule Narada.ChatTest do
     assert {:error, :room_frozen} = edit_message(frozen_message.id, u1, dm.id, "blocked")
     assert {:error, :room_frozen} = delete_message(frozen_message.id, u1, dm.id)
     assert {:ok, _} = Chat.hide_message(frozen_message.id, u1, dm.id)
-    assert {:error, :room_frozen} = Chat.toggle_reaction(frozen_message.id, u1, "👍", dm.id)
+    assert {:error, :room_frozen} = react(frozen_message.id, u1, dm.id)
   end
 
   test "deleted messages reject further mutation and remain tombstones", %{u1: u1, u2: u2} do
@@ -601,7 +650,7 @@ defmodule Narada.ChatTest do
     assert {:error, :message_deleted} = edit_message(message.id, u1, room.id, "restore")
     assert {:error, :message_deleted} = delete_message(message.id, u1, room.id)
     assert {:error, :message_deleted} = Chat.hide_message(message.id, u2, room.id)
-    assert {:error, :message_deleted} = Chat.toggle_reaction(message.id, u2, "👍", room.id)
+    assert {:error, :message_deleted} = react(message.id, u2, room.id)
     assert Repo.get!(Narada.Chat.Message, message.id)
   end
 
@@ -709,6 +758,14 @@ defmodule Narada.ChatTest do
     assert delivered2.delivered_at == delivered1.delivered_at
     assert read2.read_at == read1.read_at
     assert read2.delivered_at == delivered1.delivered_at
+  end
+
+  defp react(message_id, user_id, room_id, present \\ true) do
+    Chat.set_reaction(user_id, room_id, %Reaction{
+      message_id: message_id,
+      emoji: "👍",
+      present: present
+    })
   end
 
   defp blocked!(member) do

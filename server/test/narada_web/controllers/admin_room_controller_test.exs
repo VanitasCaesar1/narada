@@ -4,7 +4,7 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
   import Ecto.Query
 
   alias Narada.{Chat, Repo}
-  alias Narada.Chat.{Room, RoomEvent}
+  alias Narada.Chat.{Room, RoomEvent, RoomMember}
   alias Narada.Sync.UserSyncEvent
 
   defp admin(), do: put_req_header(build_conn(), "authorization", "Bearer test-admin-key")
@@ -127,7 +127,7 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
     room_id |> events() |> Enum.filter(&(&1.type == type)) |> List.last()
   end
 
-  test "role and send_blocked changes write membership.updated, with display changes alongside" do
+  test "a role change writes membership.updated, a send_blocked-only change writes no event" do
     k = key()
     %{"data" => %{"id" => id} = room} = upsert(k, group_body(), 201)
     pat = user_id(room, "pat")
@@ -145,10 +145,13 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
     assert [_] = sync_rows(pat, id, "membership.updated")
     assert_receive {"inbox.updated", %{reason: "membership.updated"}}
 
+    # A `send_blocked` change alone writes no ledger event; the member still gets the sync
+    # row and the inbox update.
+    events_before = length(events(id))
     upsert(k, body.(%{"subject" => "pat", "send_blocked" => true}), 200)
-
-    assert %{payload: %{"changed" => ["send_blocked"], "send_blocked" => true, "user_id" => ^pat}} =
-             last_event(id, "membership.updated")
+    assert length(events(id)) == events_before
+    assert Repo.get_by!(RoomMember, room_id: id, user_id: pat).send_blocked
+    assert_receive {"inbox.updated", %{reason: "membership.updated"}}
 
     before = length(events(id))
 
@@ -156,7 +159,10 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
 
     new = events(id) |> Enum.drop(before) |> Enum.map(& &1.type)
     assert new == ["membership.updated", "membership.profile_updated"]
-    assert %{payload: %{"changed" => ["role"]}} = last_event(id, "membership.updated")
+
+    assert %{payload: %{"changed" => ["role"], "room_id" => ^id}} =
+             last_event(id, "membership.updated")
+
     assert %{payload: %{"display_name" => "Patty"}} = last_event(id, "membership.profile_updated")
   end
 
@@ -174,7 +180,7 @@ defmodule NaradaWeb.Admin.RoomControllerTest do
     new = user_id(updated, "new")
     system = Narada.Accounts.system_user_id()
 
-    assert %{actor_id: ^system, payload: %{"user_id" => ^new, "send_blocked" => false}} =
+    assert %{actor_id: ^system, payload: %{"user_id" => ^new, "room_id" => ^id}} =
              last_event(id, "membership.joined")
 
     assert_receive {"inbox.updated", %{reason: "member.added"}}

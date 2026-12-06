@@ -1,10 +1,11 @@
 defmodule NaradaWeb.RoomEventJSON do
   @moduledoc """
   The `room.event` envelope, for `/events` pages and live `room.event` pushes. `payload` is
-  the stored ledger payload.
+  the stored ledger payload rendered by `Narada.Ledger.EventType.render/2`.
   """
 
   alias Narada.Chat.RoomEvent
+  alias Narada.Ledger.EventType
   alias Narada.Timestamp
 
   @type t :: %{
@@ -27,7 +28,7 @@ defmodule NaradaWeb.RoomEventJSON do
       type: event.type,
       actor_id: event.actor_id,
       message_id: event.message_id,
-      payload: event.payload,
+      payload: EventType.render(event.type, event.payload),
       created_at: Timestamp.encode(event.inserted_at)
     }
   end

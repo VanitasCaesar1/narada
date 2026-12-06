@@ -322,6 +322,7 @@ defmodule Narada.LedgerTest do
       [created, edit_event] = events
       assert created.payload["body"] == nil
       assert created.payload["custom"] == %{}
+      assert created.payload["redacted"] == true
       assert edit_event.payload["body"] == "second"
 
       {:ok, _} = delete_message(message.id, sender_id, room.id, revision: edited.revision)
@@ -350,7 +351,7 @@ defmodule Narada.LedgerTest do
   end
 
   describe "delivery and migration support" do
-    test "publishes canonical and legacy events in order", context do
+    test "publishes only room.event for a ledger change", context do
       %{room: room, sender_id: sender_id} = context
       :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(room.id))
 
@@ -360,11 +361,10 @@ defmodule Narada.LedgerTest do
                       %{sequence: 1, type: "message.created", message_id: message_id}}
 
       assert message_id == message.id
-      assert_receive {"message.new", %{id: ^message_id, sequence: 1, revision: 1}}
+      refute_receive {"message.new", _}, 50
 
       assert {:ok, 0} = Ledger.dispatch(room.id)
       refute_receive {"room.event", %{message_id: ^message_id}}, 100
-      refute_receive {"message.new", %{id: ^message_id}}, 100
 
       Repo.update_all(
         from(event in RoomEvent, where: event.room_id == ^room.id),
@@ -373,7 +373,7 @@ defmodule Narada.LedgerTest do
 
       assert {:ok, 1} = Ledger.dispatch(room.id)
       assert_receive {"room.event", %{sequence: 1, message_id: ^message_id}}
-      assert_receive {"message.new", %{id: ^message_id}}
+      refute_receive {"message.new", _}, 50
     end
 
     test "verification reports no violations after a send", context do

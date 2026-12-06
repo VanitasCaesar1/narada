@@ -79,7 +79,7 @@ The admin API lives under `/admin/v1`. Every request sends `Authorization: Beare
 |---|---|---|
 | `PUT /admin/v1/rooms/by-key/:external_key` | 201 on create, 200 if the room exists; `{data: room_admin}` | 409 `kind_mismatch`, `direct_members_fixed`, `member_limit`, `last_admin`; 422 `validation_failed` |
 | `PUT /admin/v1/rooms/:room_id/members/:subject` | 201 if added, 200 if updated; `{data: member}` | 404 `room_not_found`; 409 `direct_members_fixed`, `member_limit`, `last_admin`; 422 `validation_failed` |
-| `DELETE /admin/v1/rooms/:room_id/members/:subject` | 204, also when the user exists but is not a member | 404 `room_not_found`, `user_not_found`; 409 `direct_members_fixed`, `last_admin` |
+| `DELETE /admin/v1/rooms/:room_id/members/:subject` | 204, also when the user exists but is not a member. A removal writes one `membership.left` room event with `cause: "removed_by_host"` and the optional `reason` | 404 `room_not_found`, `user_not_found`; 409 `direct_members_fixed`, `last_admin` |
 | `POST /admin/v1/rooms/:room_id/messages` | 201 `{data: message}`; 200 for an idempotent replay | 404 `room_not_found`; 409 `user_suspended`; 422 `operation_conflict`, `sender_required`, `sender_not_member`, `validation_failed` |
 | `POST /admin/v1/users/:subject/suspend` and `/unsuspend` | 200 `{data: {user_id, subject, status}}` | 404 `user_not_found` (unsuspend only) |
 | `POST /admin/v1/tokens` | 201 `{data: {token, token_type: "Bearer", expires_at, user_id, subject}}` | 403 `token_mint_disabled` (oidc mode or the flag off); 422 `validation_failed` |

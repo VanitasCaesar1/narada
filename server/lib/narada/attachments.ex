@@ -6,6 +6,7 @@ defmodule Narada.Attachments do
   alias Narada.Attachments.{Attachment, DeletionWorker, UploadSession}
   alias Narada.Chat.{Message, Room, RoomMember}
   alias Narada.{Chat, Ledger, Media, Repo, Storage, Sync}
+  alias Narada.Ledger.EventType
   alias Narada.Storage.DeleteObjectWorker
 
   @max_files 10
@@ -257,10 +258,7 @@ defmodule Narada.Attachments do
                   type: "attachment.attached",
                   actor_id: user_id,
                   message_id: message.id,
-                  payload: %{
-                    message_id: message.id,
-                    attachment_ids: attachment_ids
-                  }
+                  payload: EventType.attachment_attached(message.id, attachment_ids)
                 })
 
               {:ok, _operation} =
@@ -624,7 +622,7 @@ defmodule Narada.Attachments do
               type: "attachment.deleted",
               actor_id: deleted.deletion_actor_id,
               message_id: deleted.message_id,
-              payload: %{attachment_id: deleted.id, message_id: deleted.message_id}
+              payload: EventType.attachment_deleted(deleted.id, deleted.message_id)
             })
 
           {:ok, _} =

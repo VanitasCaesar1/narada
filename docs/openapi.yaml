@@ -441,7 +441,7 @@ components:
           minimum: 0
     RoomEvent:
       type: object
-      description: "The envelope of a ledger event, in `/events` pages and live `room.event` pushes. The payload variants are added with the event types."
+      description: "The envelope of a ledger event, in `/events` pages and live `room.event` pushes. `type` is open: an unknown type has an object payload and still advances the cursor. The payload of each known type is the schema named after it."
       required: [id, room_id, sequence, type, actor_id, message_id, payload, created_at]
       properties:
         id:
@@ -470,6 +470,221 @@ components:
           type: string
           format: date-time
           pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'
+      allOf:
+        - if:
+            required: [type]
+            properties:
+              type: {const: message.created}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/MessageCreatedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: message.edited}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/MessageEditedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: message.deleted}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/MessageDeletedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: reaction.added}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/ReactionAddedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: reaction.removed}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/ReactionRemovedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: attachment.attached}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/AttachmentAttachedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: attachment.deleted}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/AttachmentDeletedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: membership.joined}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/MembershipJoinedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: membership.updated}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/MembershipUpdatedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: membership.profile_updated}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/MembershipProfileUpdatedPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: membership.left}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/MembershipLeftPayload'
+        - if:
+            required: [type]
+            properties:
+              type: {const: room.updated}
+          then:
+            properties:
+              payload:
+                $ref: '#/components/schemas/RoomUpdatedPayload'
+    MessageCreatedPayload:
+      type: object
+      description: "The payload of `message.created`: the message without `reactions` and `receipts`, which change only through `reaction.added` and `reaction.removed`. `redacted` is true once a later edit or delete cleared `body` and `custom`."
+      required: [id, room_id, sender_id, body, type, custom, silent, client_message_id, reply_to_id, edited_at, deleted_at, sequence, revision, last_event_sequence, created_at, redacted]
+      properties:
+        id: {type: string, format: uuid}
+        room_id: {type: string, format: uuid}
+        sender_id: {type: string, format: uuid}
+        body: {type: [string, "null"]}
+        type: {type: string}
+        custom: {type: object}
+        silent: {type: boolean}
+        client_message_id: {type: [string, "null"], format: uuid}
+        reply_to_id: {type: [string, "null"], format: uuid}
+        edited_at: {type: [string, "null"], format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'}
+        deleted_at: {type: [string, "null"], format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'}
+        sequence: {type: integer, format: int64, minimum: 1}
+        revision: {type: integer, format: int64, minimum: 1}
+        last_event_sequence: {type: [integer, "null"], format: int64, minimum: 1}
+        created_at: {type: string, format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'}
+        redacted: {type: boolean}
+    MessageEditedPayload:
+      description: "The payload of `message.edited`: the same shape as `message.created`."
+      $ref: '#/components/schemas/MessageCreatedPayload'
+    MessageDeletedPayload:
+      type: object
+      description: "The payload of `message.deleted`. The message's reactions are cleared without `reaction.removed` events."
+      required: [id, room_id, sequence, revision, last_event_sequence, deleted_at]
+      properties:
+        id: {type: string, format: uuid}
+        room_id: {type: string, format: uuid}
+        sequence: {type: integer, format: int64, minimum: 1}
+        revision: {type: integer, format: int64, minimum: 1}
+        last_event_sequence: {type: [integer, "null"], format: int64, minimum: 1}
+        deleted_at: {type: string, format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'}
+    ReactionAddedPayload:
+      type: object
+      description: "The payload of `reaction.added`."
+      required: [message_id, user_id, emoji]
+      properties:
+        message_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        emoji: {type: string}
+    ReactionRemovedPayload:
+      description: "The payload of `reaction.removed`: the same shape as `reaction.added`."
+      $ref: '#/components/schemas/ReactionAddedPayload'
+    AttachmentAttachedPayload:
+      type: object
+      description: "The payload of `attachment.attached`: the attachments now listed in the message's `custom.attachment_ids`."
+      required: [message_id, attachment_ids]
+      properties:
+        message_id: {type: string, format: uuid}
+        attachment_ids:
+          type: array
+          items: {type: string, format: uuid}
+    AttachmentDeletedPayload:
+      type: object
+      description: "The payload of `attachment.deleted`."
+      required: [attachment_id, message_id]
+      properties:
+        attachment_id: {type: string, format: uuid}
+        message_id: {type: [string, "null"], format: uuid}
+    MembershipJoinedPayload:
+      description: "The payload of `membership.joined`: the member object plus `room_id`."
+      allOf:
+        - $ref: '#/components/schemas/Member'
+        - type: object
+          required: [room_id]
+          properties:
+            room_id: {type: string, format: uuid}
+    MembershipUpdatedPayload:
+      description: "The payload of `membership.updated`: the member object plus `room_id` and `changed`, an open enum of the changed fields (`role`). Written only when a client-visible field changes."
+      allOf:
+        - $ref: '#/components/schemas/MembershipJoinedPayload'
+        - type: object
+          required: [changed]
+          properties:
+            changed:
+              type: array
+              items: {type: string}
+    MembershipProfileUpdatedPayload:
+      description: "The payload of `membership.profile_updated`: the member object plus `room_id`."
+      $ref: '#/components/schemas/MembershipJoinedPayload'
+    MembershipLeftPayload:
+      description: "The payload of `membership.left`: the member object plus `room_id`, `cause` (an open enum: `left`, `removed`, `removed_by_host`) and `reason`, the host's optional free text for `removed_by_host`."
+      allOf:
+        - $ref: '#/components/schemas/MembershipJoinedPayload'
+        - type: object
+          required: [cause, reason]
+          properties:
+            cause: {type: string}
+            reason: {type: [string, "null"]}
+    RoomUpdatedPayload:
+      type: object
+      description: "The payload of `room.updated`: the room's settings after the change and `changed`, an open enum of the field names that changed."
+      required: [room_id, name, frozen, send_until, changed]
+      properties:
+        room_id: {type: string, format: uuid}
+        name: {type: [string, "null"]}
+        frozen: {type: boolean}
+        send_until: {type: [string, "null"], format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$'}
+        changed:
+          type: array
+          items: {type: string}
+    TypingEvent:
+      type: object
+      description: "The `typing` event of a room topic: a member started or stopped typing. It has no sequence and is not replayed."
+      required: [room_id, user_id, typing]
+      properties:
+        room_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        typing: {type: boolean}
+    ReceiptDelivered:
+      description: "The `receipt.delivered` event of a room topic: the `Receipt` of a message."
+      $ref: '#/components/schemas/Receipt'
+    ReceiptRead:
+      description: "The `receipt.read` event of a room topic: the member's new read position, a `Watermark`. Apply it as a monotonic maximum."
+      $ref: '#/components/schemas/Watermark'
     User:
       type: object
       description: "A user another client may look up: the caller, the system user, or anyone who shares or shared a room with the caller."

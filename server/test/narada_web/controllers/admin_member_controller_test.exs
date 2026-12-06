@@ -209,7 +209,7 @@ defmodule NaradaWeb.Admin.MemberControllerTest do
              json_response(delete_member(did, "a"), 409)
   end
 
-  test "membership.revoked carries the reason, with the system user as actor" do
+  test "host removal writes membership.left with the reason, the system user as actor" do
     %{"id" => id} = group()
     {:ok, pat} = Accounts.find_by_subject("pat")
     :ok = Phoenix.PubSub.subscribe(Narada.PubSub, Chat.topic(id))
@@ -218,25 +218,34 @@ defmodule NaradaWeb.Admin.MemberControllerTest do
 
     pat_id = pat.id
 
-    assert [%RoomEvent{payload: payload, actor_id: actor}] = events(id, "membership.revoked")
-
-    assert payload == %{
-             "room_id" => id,
-             "user_id" => pat_id,
-             "generation" => 1,
-             "reason" => "left the team"
-           }
-
+    assert [%RoomEvent{payload: payload, actor_id: actor}] = events(id, "membership.left")
+    assert payload["room_id"] == id
+    assert payload["user_id"] == pat_id
+    assert payload["generation"] == 1
+    assert payload["cause"] == "removed_by_host"
+    assert payload["reason"] == "left the team"
     assert actor == Accounts.system_user_id()
+    assert events(id, "membership.revoked") == []
 
-    assert [%UserSyncEvent{payload: %{"removed" => true, "reason" => "left the team"}}] =
+    assert [%UserSyncEvent{payload: sync}] =
              Repo.all(
                from s in UserSyncEvent,
                  where: s.user_id == ^pat_id and s.type == "membership.left"
              )
 
-    assert_receive {"member.removed", %{user_id: ^pat_id, reason: "left the team"}}
+    assert sync == %{"removed" => true, "generation" => 1, "cause" => "removed_by_host"}
+
+    assert_receive {"room.event", %{type: "membership.left", payload: %{"user_id" => ^pat_id}}}
     refute_receive {"member.removed", _}, 50
+    refute_receive {"member.added", _}, 50
     assert %Room{} = Repo.get!(Room, id)
+  end
+
+  test "host removal without a reason stores a null reason" do
+    %{"id" => id} = group()
+    assert delete_member(id, "pat") |> response(204)
+
+    assert [%RoomEvent{payload: %{"cause" => "removed_by_host", "reason" => nil}}] =
+             events(id, "membership.left")
   end
 end

@@ -110,8 +110,20 @@ defmodule NaradaWeb.RoomChannelTest do
     assert room_id == room.id
     assert_schema(reply, "Message")
     assert created_at =~ ~r/\.\d{6}Z\z/
-    assert_push "message.new", %{id: ^msg_id, body: "hello-ch"}, 5_000
-    assert_push "message.new", %{id: ^msg_id, body: "hello-ch"}, 5_000
+
+    # Both joined sockets belong to this test process, so the event arrives once per channel.
+    for _ <- 1..2 do
+      assert_push "room.event",
+                  %{
+                    type: "message.created",
+                    message_id: ^msg_id,
+                    payload: %{"body" => "hello-ch"}
+                  },
+                  5_000
+    end
+
+    # A ledger change reaches the channel as `room.event` only.
+    refute_push "message.new", _, 100
 
     unread = Chat.get_member(room.id, u2).unread_count
 
@@ -119,7 +131,7 @@ defmodule NaradaWeb.RoomChannelTest do
       push(s1, "message:send", %{"body" => "hello-ch", "client_message_id" => client_message_id})
 
     assert_reply duplicate_ref, :ok, %{id: ^msg_id, client_message_id: ^client_message_id}, 5_000
-    refute_push "message.new", %{id: ^msg_id}, 200
+    refute_push "room.event", %{message_id: ^msg_id}, 200
     assert Chat.get_member(room.id, u2).unread_count == unread
 
     ref2 = push(s2, "receipt:delivered", %{"message_id" => msg_id})
@@ -157,7 +169,8 @@ defmodule NaradaWeb.RoomChannelTest do
       {"message:edit", Map.merge(%{"message_id" => target.id, "body" => "changed"}, op())},
       {"message:delete", Map.merge(%{"message_id" => target.id}, op())},
       {"message:hide", %{"message_id" => target.id}},
-      {"reaction:toggle", %{"message_id" => target.id, "emoji" => "👍"}}
+      {"reaction:set",
+       Map.merge(%{"message_id" => target.id, "emoji" => "👍", "present" => true}, op())}
     ]
 
     Enum.each(commands, fn {event, payload} ->
@@ -190,7 +203,9 @@ defmodule NaradaWeb.RoomChannelTest do
       {"message:edit", %{"message_id" => "bad"}, "message_not_found", nil},
       {"message:delete", %{"message_id" => "bad"}, "message_not_found", nil},
       {"message:hide", %{"message_id" => "bad"}, "message_not_found", nil},
-      {"reaction:toggle", %{"message_id" => "bad"}, "message_not_found", nil},
+      {"reaction:set", %{"message_id" => "bad"}, "message_not_found", nil},
+      {"reaction:toggle", %{"message_id" => "bad", "emoji" => "👍"}, "invalid_request",
+       "unknown_event"},
       {"receipt:delivered", %{"message_id" => "bad"}, "message_not_found", nil},
       {"receipt:read", %{}, "message_not_found", nil},
       {"typing", %{"typing" => "yes"}, "invalid_request", "invalid_payload"},
@@ -217,7 +232,7 @@ defmodule NaradaWeb.RoomChannelTest do
 
     monitor = Process.monitor(socket.channel_pid)
     assert {:ok, _} = Chat.remove_member(room.id, u1, u2)
-    assert_push "member.removed", %{user_id: ^u2}, 5_000
+    assert_push "room.event", %{type: "membership.left", payload: %{"user_id" => ^u2}}, 5_000
     assert_receive {:DOWN, ^monitor, :process, _, :normal}, 5_000
   end
 
@@ -241,7 +256,17 @@ defmodule NaradaWeb.RoomChannelTest do
     assert {:ok, :removed} =
              Chat.remove_member_by_admin(room.id, member_id, "removed by admin")
 
-    assert_push "member.removed", %{user_id: ^member_id, reason: "removed by admin"}, 5_000
+    assert_push "room.event",
+                %{
+                  type: "membership.left",
+                  payload: %{
+                    "user_id" => ^member_id,
+                    "cause" => "removed_by_host",
+                    "reason" => "removed by admin"
+                  }
+                },
+                5_000
+
     assert_receive {:DOWN, ^monitor, :process, _, :normal}, 5_000
     refute_receive {:DOWN, ^other_monitor, :process, _, _}, 200
 
@@ -343,7 +368,8 @@ defmodule NaradaWeb.RoomChannelTest do
       {"message:send", send_body("x")},
       {"message:edit", Map.merge(%{"message_id" => message.id, "body" => "y"}, op())},
       {"message:delete", Map.merge(%{"message_id" => message.id}, op())},
-      {"reaction:toggle", %{"message_id" => message.id, "emoji" => "👍"}}
+      {"reaction:set",
+       Map.merge(%{"message_id" => message.id, "emoji" => "👍", "present" => true}, op())}
     ]
     |> Enum.map(fn {event, payload} -> {socket, event, payload} end)
   end

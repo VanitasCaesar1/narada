@@ -30,6 +30,7 @@ defmodule Narada.Chat.RoomEvent do
       :dispatched_at
     ])
     |> validate_required([:room_id, :sequence, :type, :payload])
+    |> validate_inclusion(:type, Narada.Ledger.EventType.all())
     |> validate_number(:sequence, greater_than: 0)
     |> unique_constraint([:room_id, :sequence])
     |> check_constraint(:sequence, name: :room_events_sequence_positive)
