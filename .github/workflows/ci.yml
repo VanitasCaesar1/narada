@@ -14,6 +14,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Pull requests only: is anything changed outside docs/ and Markdown? The jobs that need this one are skipped when not.
+  # They run when it says so, when it does not run (pushes, manual runs) and when it fails. The test jobs read docs/, so they
+  # always run.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit and its first parent, the base branch
+      - id: diff
+        name: Compare with the base branch
+        run: |
+          files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
+          echo "$files"
+          if [ -n "$files" ] && ! grep -qvE '^docs/|\.md$' <<< "$files"; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
     runs-on: ubuntu-24.04
     defaults:
@@ -84,7 +107,8 @@ jobs:
 
   fuzz-smoke:
     # Pull requests: a short, repeatable run of the property tests (see server/test/fuzz).
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -122,6 +146,8 @@ jobs:
       - run: mix test --only fuzz
 
   prod-config:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -142,6 +168,8 @@ jobs:
       - run: scripts/ci/prod-config-check.sh
 
   smoke:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -161,6 +189,8 @@ jobs:
         run: docker compose -f compose.yaml -f compose.smoke.yaml down -v
 
   bench-unit:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -189,6 +219,8 @@ jobs:
   # full-size run needs the reference machines (see bench/README.md); this one catches a harness
   # or server change that breaks the load path.
   bench:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
