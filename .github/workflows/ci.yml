@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: [main]  # a branch is checked by its pull request, once
   pull_request:
   workflow_dispatch:
 
